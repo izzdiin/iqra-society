@@ -18,7 +18,7 @@
                     </div>
                 </a>
                 <p class="text-xs text-emerald-100/80 leading-relaxed max-w-sm mb-6">
-                    Komunitas pendidikan Islam yang berfokus pada pembelajaran, diskusi, literasi, dan pengembangan masyarakat melalui ilmu yang bermanfaat.
+                    Komunitas pendidikan Islam yang berfokus pada pembelajaran, diskusi, literasi, dan pengembangan masyarakat melalui ilmu yang bermanfaat. Dikelola oleh Yayasan Granada Madani Peduli.
                 </p>
                 <div class="flex items-center gap-2.5">
                     <a href="https://youtube.com/@iqrasociety-r5l" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white text-xs transition">
@@ -41,6 +41,7 @@
                     <a href="/#pengurus" class="hover:text-emerald-300 transition">Pengurus</a>
                     <a href="/kegiatan" class="hover:text-emerald-300 transition">Kegiatan</a>
                     <a href="/buku" class="hover:text-emerald-300 transition">Buku</a>
+                    <a href="/legalitas" class="hover:text-emerald-300 transition">Legalitas</a>
                 </div>
             </div>
 
@@ -84,6 +85,8 @@
         <div class="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-emerald-200/60 gap-3 text-center sm:text-left">
             <p>&copy; <?php echo date('Y'); ?> IQRA' Society. All Rights Reserved.</p>
             <div class="flex items-center gap-4">
+                <a href="/legalitas" class="hover:text-white transition">Legalitas</a>
+                <span>|</span>
                 <a href="/kebijakan-privasi" class="hover:text-white transition">Kebijakan Privasi</a>
                 <span>|</span>
                 <a href="/syarat-ketentuan" class="hover:text-white transition">Syarat & Ketentuan</a>

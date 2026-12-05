@@ -285,9 +285,10 @@ $current_url = $site_url . ($current_path === '' ? '/' : $current_path);
             </a>
 
             <!-- Navigasi Menu Desktop -->
-            <nav class="hidden lg:flex items-center gap-7" id="desktop-nav" aria-label="Navigasi Utama">
+            <nav class="hidden lg:flex items-center gap-5 xl:gap-7" id="desktop-nav" aria-label="Navigasi Utama">
                 <a href="/" class="nav-link relative inline-block text-sm font-bold text-gray-700 hover:text-emerald-700 transition py-1 active">Beranda</a>
                 <a href="tentang-kami" class="nav-link relative inline-block text-sm font-bold text-gray-700 hover:text-emerald-700 transition py-1">Tentang</a>
+                <a href="/legalitas" class="nav-link relative inline-block text-sm font-bold text-gray-700 hover:text-emerald-700 transition py-1">Legalitas</a>
                 <a href="#program" class="nav-link relative inline-block text-sm font-bold text-gray-700 hover:text-emerald-700 transition py-1">Program</a>
                 <a href="#kegiatan" class="nav-link relative inline-block text-sm font-bold text-gray-700 hover:text-emerald-700 transition py-1">Kegiatan</a>
                 <a href="#buku" class="nav-link relative inline-block text-sm font-bold text-gray-700 hover:text-emerald-700 transition py-1">Buku</a>
@@ -375,6 +376,7 @@ $current_url = $site_url . ($current_path === '' ? '/' : $current_path);
         <div class="px-4 pt-3 pb-6 space-y-1">
             <a href="/" class="mobile-link block px-4 py-2 rounded-xl font-bold text-emerald-800 bg-emerald-50">Beranda</a>
             <a href="tentang-kami" class="mobile-link block px-4 py-2 rounded-xl font-bold text-gray-700 hover:text-emerald-800 hover:bg-emerald-50/50 transition">Tentang</a>
+            <a href="/legalitas" class="mobile-link block px-4 py-2 rounded-xl font-bold text-gray-700 hover:text-emerald-800 hover:bg-emerald-50/50 transition">Legalitas</a>
             <a href="#program" class="mobile-link block px-4 py-2 rounded-xl font-bold text-gray-700 hover:text-emerald-800 hover:bg-emerald-50/50 transition">Program</a>
             <a href="#kegiatan" class="mobile-link block px-4 py-2 rounded-xl font-bold text-gray-700 hover:text-emerald-800 hover:bg-emerald-50/50 transition">Kegiatan</a>
             <a href="#buku" class="mobile-link block px-4 py-2 rounded-xl font-bold text-gray-700 hover:text-emerald-800 hover:bg-emerald-50/50 transition">Buku</a>
