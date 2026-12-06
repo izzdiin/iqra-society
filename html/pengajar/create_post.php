@@ -123,7 +123,7 @@ $active_discussions = 0;
 if ($conn->query("SHOW TABLES LIKE 'discussions'")->num_rows > 0) {
     $stmt_disc = $conn->prepare("SELECT COUNT(*) AS total FROM discussions WHERE instructor_id = ? AND status = 'pending'");
     if ($stmt_disc) {
-        $stmt_disc->bind_param("i", $instructor_id);
+        $stmt_disc->bind_param("i", $current_user_id);
         $stmt_disc->execute();
         $active_discussions = $stmt_disc->get_result()->fetch_assoc()['total'] ?? 0;
         $stmt_disc->close();
@@ -144,6 +144,7 @@ if ($is_admin) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Kelola Materi & Artikel - Iqra' Society</title>
     <link rel="icon" type="image/x-icon" href="../asset/img/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="../asset/img/favicon.png">
@@ -194,8 +195,8 @@ if ($is_admin) {
             <!-- Header Mobile Drawer: PROFIL / AVATAR USER -->
             <div class="flex items-center justify-between pb-6 mb-6 border-b border-emerald-900">
                 <div class="flex items-center gap-3 overflow-hidden">
-                    <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                        <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
+                    <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                        <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
                     <?php else: ?>
                         <div class="w-10 h-10 rounded-full bg-emerald-800 text-lime-400 border border-emerald-600 flex items-center justify-center font-bold text-sm shrink-0">
                             <?= strtoupper(substr($_SESSION['username'] ?? 'U', 0, 1)) ?>
@@ -230,8 +231,8 @@ if ($is_admin) {
             <div class="p-6">
                 <!-- INFORMASI PROFIL USER -->
                 <div class="flex items-center gap-3 pb-6 mb-6 border-b border-emerald-900/80">
-                    <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                        <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shrink-0">
+                    <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                        <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shrink-0">
                     <?php else: ?>
                         <div class="w-10 h-10 rounded-full bg-emerald-800 text-lime-400 border border-emerald-600 flex items-center justify-center font-bold text-sm shrink-0 shadow-inner">
                             <?= strtoupper(substr($_SESSION['username'] ?? 'U', 0, 1)) ?>
@@ -294,7 +295,7 @@ if ($is_admin) {
                             </div>
                             <div class="divide-y divide-gray-50 max-h-60 overflow-y-auto">
                                 <?php if ($active_discussions > 0): ?>
-                                    <a href="discussions.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition">
+                                    <div class="flex items-start gap-3 p-3">
                                         <div class="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5 text-xs">
                                             <i class="fa-solid fa-comments"></i>
                                         </div>
@@ -302,7 +303,7 @@ if ($is_admin) {
                                             <p class="text-xs font-bold text-gray-800">Diskusi Baru</p>
                                             <p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $active_discussions ?></strong> pertanyaan menunggu tanggapan Anda.</p>
                                         </div>
-                                    </a>
+                                    </div>
                                 <?php else: ?>
                                     <div class="p-4 text-center text-xs text-gray-400">
                                         <i class="fa-regular fa-circle-check text-emerald-500 text-base mb-1 block"></i>

@@ -143,6 +143,7 @@ $posts_data = $stmt_posts->get_result();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Manajemen Konten - Iqra' Society</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@600;700&display=swap" rel="stylesheet">
@@ -182,8 +183,8 @@ $posts_data = $stmt_posts->get_result();
         <div class="p-6">
         <div class="flex items-center justify-between pb-6 mb-6 border-b border-emerald-900">
             <div class="flex items-center gap-3 overflow-hidden">
-                <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                    <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
+                <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                    <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
                 <?php else: ?>
                     <div class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm shrink-0">
                         <?= strtoupper(substr($_SESSION['username'] ?? 'U', 0, 1)) ?>
@@ -246,8 +247,8 @@ $posts_data = $stmt_posts->get_result();
         <aside class="w-64 bg-emerald-950 text-white flex-shrink-0 flex flex-col justify-between hidden md:flex">
             <div class="p-6">
                 <div class="flex items-center gap-3 pb-6 mb-6 border-b border-emerald-900/80">
-                    <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                        <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shrink-0">
+                    <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                        <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shrink-0">
                     <?php else: ?>
                         <div class="w-10 h-10 rounded-full bg-emerald-800 text-lime-400 border border-emerald-600 flex items-center justify-center font-bold text-sm shrink-0 shadow-inner">
                             <?= strtoupper(substr($_SESSION['username'] ?? 'U', 0, 1)) ?>
@@ -314,22 +315,7 @@ $posts_data = $stmt_posts->get_result();
                 </div>
 
                 <div class="flex items-center gap-2 md:gap-3">
-                    <div class="relative" x-data="{ linkDropdown: false }">
-                        <button @click="linkDropdown = !linkDropdown" class="relative p-2.5 rounded-xl text-gray-500 hover:text-gray-800 hover:bg-gray-100 transition focus:outline-none" title="Tautan Web">
-                            <i class="fa-solid fa-link text-lg"></i>
-                        </button>
-                        <div x-show="linkDropdown" @click.outside="linkDropdown = false" style="display: none;" class="absolute right-0 mt-2 w-52 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 z-50">
-                            <div class="px-4 py-1.5 border-b border-gray-100">
-                                <span class="text-xs font-bold text-gray-800">Akses Cepat Web</span>
-                            </div>
-                            <div class="py-1">
-                                <a href="../index.php" target="_blank" class="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-gray-700 hover:bg-emerald-50 hover:text-emerald-600 transition">
-                                    <i class="fa-solid fa-globe w-4 text-center text-gray-400"></i>
-                                    Web Iqra
-                                </a>
-                            </div>
-                        </div>
-                    </div>
+                    <?php include __DIR__ . '/quick_access_dropdown.php'; ?>
 
                     <!-- NOTIFIKASI LONCENG -->
                     <?php include __DIR__ . '/notif_dropdown.php'; ?>

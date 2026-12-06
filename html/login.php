@@ -210,6 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Masuk - Iqra' Society</title>
+    <meta name="robots" content="noindex, nofollow">
     <link rel="icon" type="image/x-icon" href="/asset/img/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/asset/img/favicon.png">
     <link rel="preconnect" href="https://cdn.tailwindcss.com">
@@ -254,7 +255,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <img src="/asset/img/logo_kitab.png" alt="Iqra' Society Logo" class="h-12 w-auto object-contain">        
                 <div class="flex flex-col font-['Zilla_Slab'] text-left leading-tight">
                     <span class="text-xl font-bold text-emerald-900 tracking-wide uppercase leading-none">IQRA'</span>
-                    <span class="text-base font-semibold text-lime-500 tracking-normal leading-none mt-0.5">Society</span>
+                    <span class="text-base font-semibold text-lime-700 tracking-normal leading-none mt-0.5">Society</span>
                 </div>
             </a>
             <p class="text-xs text-gray-500 mt-1">Masuk ke akun Iqra' Society Anda</p>
@@ -282,7 +283,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             <div>
                 <label class="block text-xs font-bold text-gray-700 mb-1">Email</label>
-                <input type="email" name="email" value="<?= htmlspecialchars($_POST['email'] ?? '') ?>" required :disabled="isLocked" class="w-full text-xs px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed">
+                <input type="email" name="email" autocomplete="email" value="<?= htmlspecialchars($_POST['email'] ?? '') ?>" required :disabled="isLocked" class="w-full text-xs px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed">
             </div>
 
             <div>
@@ -291,9 +292,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <a href="forgot-password" class="text-[11px] font-bold text-emerald-800 hover:underline">Lupa Password?</a>
                 </div>
                 <div class="relative">
-                    <input :type="showPass ? 'text' : 'password'" name="password" required :disabled="isLocked" class="w-full text-xs px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed">
-                    <button type="button" @click="showPass = !showPass" :disabled="isLocked" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
-                        <i class="fa-solid" :class="showPass ? 'fa-eye-slash' : 'fa-eye'"></i>
+                    <input :type="showPass ? 'text' : 'password'" name="password" autocomplete="current-password" required :disabled="isLocked" class="w-full text-xs px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed">
+                    <button type="button" @click="showPass = !showPass" :disabled="isLocked" aria-label="Tampilkan atau sembunyikan kata sandi" :aria-pressed="showPass" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs">
+                        <i class="fa-solid" :class="showPass ? 'fa-eye-slash' : 'fa-eye'" aria-hidden="true"></i>
                     </button>
                 </div>
             </div>

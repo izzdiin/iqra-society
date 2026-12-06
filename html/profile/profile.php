@@ -957,8 +957,8 @@ $snap_js_url = $is_prod_key ? 'https://app.midtrans.com/snap/snap.js' : 'https:/
                         
                         <!-- Tombol Avatar -->
                         <button @click="userDropdown = !userDropdown" class="flex items-center focus:outline-none transition-transform hover:scale-105" aria-expanded="false" aria-haspopup="true">
-                            <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                                <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
+                            <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                                <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
                             <?php else: ?>
                                 <div class="w-10 h-10 rounded-full bg-emerald-100 border border-emerald-600 flex items-center justify-center text-emerald-700 shrink-0">
                                     <i class="fa-solid fa-user"></i>
@@ -1034,8 +1034,8 @@ $snap_js_url = $is_prod_key ? 'https://app.midtrans.com/snap/snap.js' : 'https:/
                 <?php if ($is_logged_in): ?>
                     <!-- TAMPILAN MOBILE: USER SUDAH LOGIN -->
                     <div class="flex items-center gap-3 bg-emerald-800 px-4 py-3 rounded-xl mb-3 shrink-0">
-                        <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                            <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-400 shrink-0">
+                        <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                            <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-400 shrink-0">
                         <?php else: ?>
                             <div class="w-10 h-10 rounded-full bg-emerald-700 border border-emerald-400 flex items-center justify-center text-white shrink-0">
                                 <i class="fa-solid fa-user"></i>

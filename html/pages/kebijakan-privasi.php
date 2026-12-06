@@ -3,6 +3,12 @@ $page_title       = "Kebijakan Privasi - IQRA Society";
 $page_description = "Kebijakan Privasi IQRA Society (iqrasociety.id) yang dikelola Yayasan Granada Madani Peduli: data pribadi yang dikumpulkan, tujuan penggunaan, pembagian kepada pihak ketiga, dan hak-hak pengguna sesuai UU Pelindungan Data Pribadi.";
 $page_keywords    = "Kebijakan Privasi, IQRA Society, Pelindungan Data Pribadi, UU PDP";
 
+$active_nav       = 'tentang';
+$layout_config    = [
+    'active_nav' => 'tentang',
+    'body_class' => 'bg-gray-50 text-gray-800 antialiased w-full flex flex-col min-h-screen',
+];
+
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
@@ -14,15 +20,16 @@ require_once __DIR__ . '/../includes/header.php';
     .legal-doc ul { list-style: disc; }
     .legal-doc ol { list-style: decimal; }
     .legal-doc li { margin-bottom: 0.35rem; }
+    .legal-doc .table-scroll table { margin: 0; min-width: 520px; }
     .legal-doc table { width: 100%; border-collapse: collapse; margin: 1rem 0 1.25rem; font-size: 0.9rem; }
     .legal-doc th { background: #ecfdf5; color: #065f46; text-align: left; padding: 0.6rem 0.75rem; border: 1px solid #d1fae5; font-weight: 600; }
     .legal-doc td { padding: 0.6rem 0.75rem; border: 1px solid #e5e7eb; color: #374151; vertical-align: top; line-height: 1.6; }
     .legal-doc strong { color: #111827; }
 </style>
 
-<main class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-    <article class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-10 legal-doc">
-        <p class="text-xs font-semibold tracking-widest text-emerald-600 uppercase" style="margin-bottom:0.25rem;">IQRA Society &mdash; iqrasociety.id</p>
+<main id="main-content" class="w-full min-w-0 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-grow">
+    <article class="min-w-0 bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-10 legal-doc">
+        <p class="text-xs font-semibold tracking-widest text-emerald-700 uppercase" style="margin-bottom:0.25rem;">IQRA Society &mdash; iqrasociety.id</p>
         <h1 class="text-3xl md:text-4xl font-bold text-gray-900 mb-3">Kebijakan Privasi</h1>
         <p class="text-sm text-gray-500" style="margin-bottom:1.5rem;">
             Diterbitkan oleh <strong>Yayasan Granada Madani Peduli</strong>, pengelola IQRA Society<br>
@@ -38,6 +45,7 @@ require_once __DIR__ . '/../includes/header.php';
 
         <h2>Pasal 2 &mdash; Data Pribadi yang Kami Kumpulkan</h2>
         <p>Kami hanya mengumpulkan data yang diperlukan untuk menjalankan platform. Jenis data, sumbernya, dan kegunaannya diringkas dalam tabel berikut.</p>
+        <div class="table-scroll overflow-x-auto rounded-xl border border-gray-200 my-4">
         <table>
             <tr><th style="width:22%;">Kategori data</th><th>Contoh data</th><th style="width:26%;">Sumber</th></tr>
             <tr><td>Data akun</td><td>Nama lengkap, nama pengguna (username), alamat email, nomor telepon/WhatsApp, kata sandi (tersimpan dalam bentuk hash, bukan teks asli), peran pengguna, foto profil/avatar</td><td>Diisi pengguna saat pendaftaran dan pengaturan profil</td></tr>
@@ -51,6 +59,7 @@ require_once __DIR__ . '/../includes/header.php';
             <tr><td>Data teknis dan keamanan</td><td>Alamat IP, jenis perangkat dan peramban (user-agent), waktu akses, catatan percobaan masuk (login), dan log aktivitas penting di panel admin</td><td>Tercatat otomatis oleh sistem</td></tr>
             <tr><td>Data komunikasi</td><td>Pesan WhatsApp dan email yang berkaitan dengan akun, transaksi, dan notifikasi layanan</td><td>Gateway WhatsApp dan layanan email kami</td></tr>
         </table>
+        </div>
         <p>Pengguna dapat menjelajahi sebagian konten publik tanpa akun. Pendaftaran akun diperlukan untuk membeli kelas atau buku, mengikuti proses pembelajaran secara tercatat, mengajukan konten sebagai pengajar, dan mengakses dasbor pribadi.</p>
 
         <h2>Pasal 3 &mdash; Tujuan dan Dasar Pemrosesan</h2>
@@ -68,6 +77,7 @@ require_once __DIR__ . '/../includes/header.php';
 
         <h2>Pasal 4 &mdash; Pembagian Data kepada Pihak Ketiga</h2>
         <p>Kami tidak menjual data pribadi pengguna. Data hanya dibagikan kepada pihak yang menjalankan fungsi tertentu untuk kami, sebatas data yang mereka butuhkan:</p>
+        <div class="table-scroll overflow-x-auto rounded-xl border border-gray-200 my-4">
         <table>
             <tr><th style="width:26%;">Penerima</th><th>Data yang diteruskan</th><th>Keperluan</th></tr>
             <tr><td>Midtrans dan Tripay (gerbang pembayaran)</td><td>Nama, email, nomor telepon, nominal dan rincian transaksi</td><td>Memproses pembayaran pembelian dan donasi serta melaporkan statusnya kepada kami</td></tr>
@@ -77,6 +87,7 @@ require_once __DIR__ . '/../includes/header.php';
             <tr><td>Pengajar (terbatas)</td><td>Nama dan progres pembelajar di kelas yang ia ampu</td><td>Menjalankan dan mengevaluasi pembelajaran</td></tr>
             <tr><td>Aparat/lembaga berwenang</td><td>Data sesuai permintaan yang sah</td><td>Hanya bila diwajibkan oleh hukum atau perintah yang sah</td></tr>
         </table>
+        </div>
         <p>Setiap pengguna juga perlu memahami bahwa informasi yang ia pilih untuk tampil di profil publiknya &mdash; nama pengguna, foto, dan tautan &mdash; memang dapat dilihat publik sesuai pengaturannya sendiri.</p>
 
         <h2>Pasal 5 &mdash; Penyimpanan dan Masa Retensi</h2>

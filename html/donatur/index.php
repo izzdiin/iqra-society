@@ -186,6 +186,7 @@ function tgl_id($dt) {
 
     <!-- MAIN -->
     <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6" x-data="{ activeTab: 'beranda' }">
+        <?= iqra_is_admin_role() ? iqra_render_admin_preview_banner('Panel Donatur') : '' ?>
 
         <!-- WELCOME BANNER -->
         <div class="bg-gradient-to-r from-emerald-900 to-emerald-700 rounded-3xl p-6 text-white shadow-lg relative overflow-hidden">

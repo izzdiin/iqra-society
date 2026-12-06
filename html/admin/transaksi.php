@@ -105,6 +105,7 @@ $label_st = ['lunas' => 'Lunas', 'belum' => 'Belum Bayar', 'gagal' => 'Gagal'];
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
 <title>Semua Transaksi - Admin IQRA</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
@@ -156,6 +157,7 @@ $label_st = ['lunas' => 'Lunas', 'belum' => 'Belum Bayar', 'gagal' => 'Gagal'];
                 <h1 class="text-base md:text-lg font-extrabold text-gray-800">Semua Transaksi</h1>
             </div>
             <div class="flex items-center gap-2 md:gap-3">
+                <?php include __DIR__ . '/quick_access_dropdown.php'; ?>
                 <?php include 'notif_dropdown.php'; ?>
             </div>
         </header>

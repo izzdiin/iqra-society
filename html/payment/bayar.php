@@ -24,7 +24,7 @@ $stmt->close();
 
 if (!$trx) die('Transaksi tidak ditemukan.');
 if ($trx['payment_status'] === 'PAID') {
-    header('Location: /pembelajar/riwayat.php?status=paid');
+    header('Location: /pembelajar/?status=paid');
     exit;
 }
 
@@ -69,6 +69,7 @@ $amount = (float)$trx['amount'];
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Pembayaran - IQRA Society</title>
+<meta name="robots" content="noindex, nofollow">
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 </head>
@@ -138,13 +139,27 @@ $amount = (float)$trx['amount'];
 const MERCHANT_REF = '<?= htmlspecialchars($merchant_ref) ?>';
 const AMOUNT = <?= $amount ?>;
 
+function setInstruksiMessage(body, text, colorClass) {
+    const p = document.createElement('p');
+    p.className = 'text-xs ' + colorClass;
+    p.textContent = text;
+    body.replaceChildren(p);
+}
+
 async function pilihMetode(code, name, fee) {
     if (!confirm('Bayar dengan ' + name + '?')) return;
     document.getElementById('metode-list').classList.add('hidden');
     const box = document.getElementById('instruksi');
     box.classList.remove('hidden');
     document.getElementById('instruksi-metode').textContent = name;
-    document.getElementById('instruksi-body').innerHTML = '<p class="text-xs text-gray-500"><i class="fa-solid fa-spinner fa-spin"></i> Membuat transaksi...</p>';
+    const body = document.getElementById('instruksi-body');
+
+    const loadingP = document.createElement('p');
+    loadingP.className = 'text-xs text-gray-500';
+    const spinner = document.createElement('i');
+    spinner.className = 'fa-solid fa-spinner fa-spin mr-1';
+    loadingP.append(spinner, document.createTextNode('Membuat transaksi...'));
+    body.replaceChildren(loadingP);
 
     try {
         const res = await fetch('/payment/proses_tripay.php', {
@@ -157,44 +172,117 @@ async function pilihMetode(code, name, fee) {
         if (data.success) {
             tampilInstruksi(data.data);
         } else {
-            document.getElementById('instruksi-body').innerHTML = '<p class="text-xs text-red-600">' + (data.message || 'Gagal') + '</p>';
+            setInstruksiMessage(body, data.message || 'Gagal', 'text-red-600');
         }
     } catch(e) {
-        document.getElementById('instruksi-body').innerHTML = '<p class="text-xs text-red-600">Kesalahan jaringan.</p>';
+        setInstruksiMessage(body, 'Kesalahan jaringan.', 'text-red-600');
     }
 }
 
 function tampilInstruksi(d) {
-    let html = '';
+    const body = document.getElementById('instruksi-body');
+    const nodes = [];
     const total = d.amount || AMOUNT;
-    html += '<div class="bg-emerald-50 rounded-xl px-4 py-3 flex justify-between items-center"><span class="text-xs font-bold text-gray-600">Total Bayar</span><span class="text-lg font-black text-emerald-800">Rp ' + Number(total).toLocaleString('id-ID') + '</span></div>';
 
-    if (d.qr_url) {
-        html += '<div class="text-center"><img src="' + d.qr_url + '" alt="QRIS" class="w-48 h-48 mx-auto rounded-xl border border-gray-200"><p class="text-[11px] text-gray-500 mt-2">Scan QR code di atas</p></div>';
+    const totalWrap = document.createElement('div');
+    totalWrap.className = 'bg-emerald-50 rounded-xl px-4 py-3 flex justify-between items-center';
+    const totalLabel = document.createElement('span');
+    totalLabel.className = 'text-xs font-bold text-gray-600';
+    totalLabel.textContent = 'Total Bayar';
+    const totalVal = document.createElement('span');
+    totalVal.className = 'text-lg font-black text-emerald-800';
+    totalVal.textContent = 'Rp ' + Number(total).toLocaleString('id-ID');
+    totalWrap.append(totalLabel, totalVal);
+    nodes.push(totalWrap);
+
+    if (d.qr_url && /^https?:\/\//i.test(String(d.qr_url))) {
+        const qrWrap = document.createElement('div');
+        qrWrap.className = 'text-center';
+        const qrImg = document.createElement('img');
+        qrImg.src = String(d.qr_url);
+        qrImg.alt = 'QRIS';
+        qrImg.className = 'w-48 h-48 mx-auto rounded-xl border border-gray-200';
+        const qrHint = document.createElement('p');
+        qrHint.className = 'text-[11px] text-gray-500 mt-2';
+        qrHint.textContent = 'Scan QR code di atas';
+        qrWrap.append(qrImg, qrHint);
+        nodes.push(qrWrap);
     }
+
     if (d.pay_code) {
-        html += '<div><p class="text-[11px] font-bold text-gray-600 mb-1">Kode Bayar / VA Number</p><div class="flex items-center gap-2"><code class="flex-1 bg-gray-100 rounded-xl px-4 py-3 text-sm font-mono font-bold text-center">' + d.pay_code + '</code><button onclick="navigator.clipboard.writeText(\'' + d.pay_code + '\')" class="px-3 py-3 bg-gray-100 rounded-xl hover:bg-gray-200"><i class="fa-solid fa-copy text-xs"></i></button></div></div>';
+        const payCode = String(d.pay_code);
+        const codeWrap = document.createElement('div');
+        const codeLabel = document.createElement('p');
+        codeLabel.className = 'text-[11px] font-bold text-gray-600 mb-1';
+        codeLabel.textContent = 'Kode Bayar / VA Number';
+        const codeRow = document.createElement('div');
+        codeRow.className = 'flex items-center gap-2';
+        const codeEl = document.createElement('code');
+        codeEl.className = 'flex-1 bg-gray-100 rounded-xl px-4 py-3 text-sm font-mono font-bold text-center';
+        codeEl.textContent = payCode;
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'px-3 py-3 bg-gray-100 rounded-xl hover:bg-gray-200';
+        copyBtn.setAttribute('aria-label', 'Salin kode bayar');
+        const copyIcon = document.createElement('i');
+        copyIcon.className = 'fa-solid fa-copy text-xs';
+        copyBtn.appendChild(copyIcon);
+        copyBtn.addEventListener('click', () => navigator.clipboard.writeText(payCode));
+        codeRow.append(codeEl, copyBtn);
+        codeWrap.append(codeLabel, codeRow);
+        nodes.push(codeWrap);
     }
-    if (d.instructions && d.instructions.length) {
-        html += '<div><p class="text-[11px] font-bold text-gray-600 mb-2">Cara Bayar</p><ol class="text-xs text-gray-600 space-y-1.5 list-decimal list-inside">';
-        d.instructions.forEach(s => { html += '<li>' + s.title + (s.steps ? '<ul class="ml-4 mt-1 space-y-1 list-disc list-inside text-gray-500">' + s.steps.map(x => '<li>' + x + '</li>').join('') + '</ul>' : '') + '</li>'; });
-        html += '</ol></div>';
+
+    if (Array.isArray(d.instructions) && d.instructions.length) {
+        const instWrap = document.createElement('div');
+        const instTitle = document.createElement('p');
+        instTitle.className = 'text-[11px] font-bold text-gray-600 mb-2';
+        instTitle.textContent = 'Cara Bayar';
+        const ol = document.createElement('ol');
+        ol.className = 'text-xs text-gray-600 space-y-1.5 list-decimal list-inside';
+        d.instructions.forEach((s) => {
+            const li = document.createElement('li');
+            li.appendChild(document.createTextNode(String(s.title || '')));
+            if (Array.isArray(s.steps) && s.steps.length) {
+                const ul = document.createElement('ul');
+                ul.className = 'ml-4 mt-1 space-y-1 list-disc list-inside text-gray-500';
+                s.steps.forEach((x) => {
+                    const stepLi = document.createElement('li');
+                    stepLi.textContent = String(x || '');
+                    ul.appendChild(stepLi);
+                });
+                li.appendChild(ul);
+            }
+            ol.appendChild(li);
+        });
+        instWrap.append(instTitle, ol);
+        nodes.push(instWrap);
     }
+
     if (d.expired_time) {
         const exp = new Date(d.expired_time * 1000);
-        html += '<p class="text-[11px] text-amber-600 text-center"><i class="fa-solid fa-clock"></i> Berlaku hingga ' + exp.toLocaleString('id-ID') + '</p>';
+        const expP = document.createElement('p');
+        expP.className = 'text-[11px] text-amber-600 text-center';
+        const clockIcon = document.createElement('i');
+        clockIcon.className = 'fa-solid fa-clock mr-1';
+        expP.append(clockIcon, document.createTextNode('Berlaku hingga ' + exp.toLocaleString('id-ID')));
+        nodes.push(expP);
     }
-    document.getElementById('instruksi-body').innerHTML = html;
+
+    body.replaceChildren(...nodes);
 }
 
 async function cekStatus() {
     const msg = document.getElementById('status-msg');
     msg.textContent = 'Mengecek...';
     try {
-        const res = await fetch('/payment/cek_status.php?ref=' + MERCHANT_REF, {credentials: 'same-origin'});
+        const res = await fetch('/payment/cek_status.php?ref=' + encodeURIComponent(MERCHANT_REF), {credentials: 'same-origin'});
         const data = await res.json();
         if (data.status === 'PAID') {
-            msg.innerHTML = '<span class="text-emerald-600 font-bold">Pembayaran berhasil!</span>';
+            const okSpan = document.createElement('span');
+            okSpan.className = 'text-emerald-600 font-bold';
+            okSpan.textContent = 'Pembayaran berhasil!';
+            msg.replaceChildren(okSpan);
             setTimeout(() => location.href = '/pembelajar/', 1500);
         } else {
             msg.textContent = 'Status: ' + data.status + ' (belum dibayar)';

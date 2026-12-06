@@ -1,4 +1,6 @@
 <?php
+ob_start();
+ini_set('display_errors', '0');
 
 require_once __DIR__ . '/../includes/auth_middleware.php';
 
@@ -6,12 +8,38 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+register_shutdown_function(function (): void {
+    $err = error_get_last();
+    if ($err && in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        }
+        echo json_encode([
+            'success' => false,
+            'message' => 'Terjadi kesalahan pada server.',
+            'data' => [],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+});
+
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 function json_response(bool $success, string $message = '', array $data = [], int $status = 200): void
 {
-    http_response_code($status);
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    if (!headers_sent()) {
+        http_response_code($status);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    }
     echo json_encode([
         'success' => $success,
         'message' => $message,

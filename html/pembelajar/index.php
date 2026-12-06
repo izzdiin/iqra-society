@@ -18,11 +18,8 @@ if ($stmt) {
     $stmt->close();
 }
 
-// Path avatar (mengikuti pola includes/header.php)
-$avatar_url = '';
-if (!empty($avatar) && file_exists(__DIR__ . '/../uploads/avatars/' . $avatar)) {
-    $avatar_url = '../uploads/avatars/' . $avatar;
-}
+// Path avatar (mengikuti pola avatar_helper terpadu — mendukung URL Google & file lokal)
+$avatar_url = iqra_avatar_url($avatar, '../uploads/avatars/') ?? '';
 
 /* ============================================================
    DATA DINAMIS DARI DATABASE
@@ -133,7 +130,7 @@ $kegiatan_json = json_encode($kegiatan_list, $json_flags);
 
 /* ---------- helper ---------- */
 function rupiah($n) {
-    return 'Rp ' . number_format((float)$n, 0, ',', '.');
+    return iqra_format_price($n);
 }
 function tgl_id($dt, $with_year = true) {
     if (!$dt) return '-';
@@ -225,7 +222,7 @@ $current_url = $site_url . ($current_path === '' ? '/' : $current_path);
                     <div class="relative">
                         <button @click="userMenuOpen = !userMenuOpen" class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm border-2 border-emerald-500 focus:outline-none overflow-hidden">
                             <?php if ($avatar_url): ?>
-                                <img src="<?= htmlspecialchars($avatar_url) ?>" alt="Avatar" class="w-full h-full object-cover">
+                                <img src="<?= htmlspecialchars($avatar_url, ENT_QUOTES, 'UTF-8') ?>" alt="Avatar" referrerpolicy="no-referrer" class="w-full h-full object-cover">
                             <?php else: ?>
                                 <i class="fa-solid fa-user"></i>
                             <?php endif; ?>
@@ -250,6 +247,7 @@ $current_url = $site_url . ($current_path === '' ? '/' : $current_path);
 
     <!-- MAIN DASHBOARD CONTENT -->
     <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <?= iqra_is_admin_role() ? iqra_render_admin_preview_banner('Dashboard Pembelajar') : '' ?>
 
         <!-- WELCOME BANNER (Mobile-First Card) -->
         <div class="bg-gradient-to-r from-emerald-900 to-emerald-700 rounded-3xl p-6 text-white shadow-lg relative overflow-hidden">
@@ -662,28 +660,36 @@ $current_url = $site_url . ($current_path === '' ? '/' : $current_path);
         <div x-show="activeTab === 'profil'" x-cloak class="space-y-6">
             <div class="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-sm max-w-2xl mx-auto">
                 <h2 class="text-lg font-extrabold text-gray-900 mb-2">Pengaturan Profil Member</h2>
-                <p class="text-xs text-gray-500 mb-6">Perbarui informasi data diri dan kata sandi akun Anda.</p>
+                <p class="text-xs text-gray-500 mb-4">Informasi akun pembelajar yang terdaftar saat ini.</p>
 
-                <form onsubmit="event.preventDefault(); alert('Perubahan profil berhasil disimpan!');" class="space-y-4 text-xs">
+                <div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 leading-relaxed flex items-start gap-2.5" role="status">
+                    <i class="fa-solid fa-circle-info text-amber-700 mt-0.5 shrink-0" aria-hidden="true"></i>
                     <div>
-                        <label class="block font-bold text-gray-700 mb-1">Nama Lengkap</label>
-                        <input type="text" value="<?= htmlspecialchars($fullname) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-emerald-600 font-medium">
+                        <p class="font-bold">Pembaruan profil mandiri sedang disiapkan integrasinya.</p>
+                        <p class="mt-0.5">Untuk mengubah nama, nomor WhatsApp, atau kata sandi saat ini, silakan hubungi tim kami melalui email <a href="mailto:support@iqrasociety.id" class="font-bold underline text-emerald-800">support@iqrasociety.id</a>.</p>
+                    </div>
+                </div>
+
+                <form action="" method="POST" class="space-y-4 text-xs">
+                    <div>
+                        <label for="member-fullname" class="block font-bold text-gray-700 mb-1">Nama Lengkap</label>
+                        <input id="member-fullname" name="fullname" type="text" autocomplete="name" value="<?= htmlspecialchars($fullname) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 font-medium cursor-not-allowed" disabled>
                     </div>
                     <div>
-                        <label class="block font-bold text-gray-700 mb-1">Email</label>
-                        <input type="email" value="<?= htmlspecialchars($email) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:outline-none" disabled>
-                        <span class="text-[10px] text-gray-400 mt-1 block">Email tidak dapat diubah secara mandiri. Hubungi admin jika diperlukan.</span>
+                        <label for="member-email" class="block font-bold text-gray-700 mb-1">Email</label>
+                        <input id="member-email" name="email" type="email" autocomplete="email" value="<?= htmlspecialchars($email) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 cursor-not-allowed" disabled>
+                        <span class="text-[10px] text-gray-500 mt-1 block">Email tidak dapat diubah secara mandiri. Hubungi admin jika diperlukan.</span>
                     </div>
                     <div>
-                        <label class="block font-bold text-gray-700 mb-1">Nomor WhatsApp</label>
-                        <input type="text" value="<?= htmlspecialchars($no_hp) ?>" placeholder="+62 812-xxxx-xxxx" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-emerald-600 font-medium">
+                        <label for="member-phone" class="block font-bold text-gray-700 mb-1">Nomor WhatsApp</label>
+                        <input id="member-phone" name="no_hp" type="tel" autocomplete="tel" value="<?= htmlspecialchars($no_hp) ?>" placeholder="+62 812-xxxx-xxxx" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 font-medium cursor-not-allowed" disabled>
                     </div>
                     <div class="pt-2 border-t border-gray-100">
-                        <label class="block font-bold text-gray-700 mb-1">Kata Sandi Baru (Opsional)</label>
-                        <input type="password" placeholder="Kosongkan jika tidak ingin mengubah sandi" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-emerald-600 font-medium">
+                        <label for="member-new-password" class="block font-bold text-gray-700 mb-1">Kata Sandi Baru (Opsional)</label>
+                        <input id="member-new-password" name="new_password" type="password" autocomplete="new-password" placeholder="Fitur ubah sandi mandiri segera hadir" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 font-medium cursor-not-allowed" disabled>
                     </div>
-                    <button type="submit" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 rounded-xl transition shadow-md">
-                        Simpan Perubahan
+                    <button type="submit" disabled title="Menunggu integrasi endpoint backend" class="w-full bg-gray-200 text-gray-600 font-bold py-3 rounded-xl cursor-not-allowed">
+                        Simpan Perubahan (Segera Hadir)
                     </button>
                 </form>
             </div>
@@ -699,7 +705,9 @@ $current_url = $site_url . ($current_path === '' ? '/' : $current_path);
     <!-- Alpine.js: pencarian, filter & pagination (sisi klien) -->
     <script>
         function rupiahID(n) {
-            return 'Rp ' + new Intl.NumberFormat('id-ID').format(parseFloat(n) || 0);
+            const amount = parseFloat(n) || 0;
+            if (amount <= 0) return 'Gratis';
+            return 'Rp ' + new Intl.NumberFormat('id-ID').format(amount);
         }
         function kelasApp() {
             return {

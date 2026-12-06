@@ -59,6 +59,7 @@ $action_colors = [
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Log Aktivitas - Iqra' Society</title>
     <link rel="icon" type="image/x-icon" href="../asset/img/favicon.png">
     <script src="https://cdn.tailwindcss.com"></script>
@@ -72,8 +73,8 @@ $action_colors = [
         <div class="p-6">
             <div class="flex items-center justify-between pb-6 mb-6 border-b border-emerald-900">
                 <div class="flex items-center gap-3 overflow-hidden">
-                    <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                        <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
+                    <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                        <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
                     <?php else: ?>
                         <div class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm shrink-0">
                             <?= strtoupper(substr($_SESSION['username'] ?? 'U', 0, 1)) ?>
@@ -149,13 +150,13 @@ $action_colors = [
                                 <a href="approve_class.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition"><div class="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5 text-xs"><i class="fa-solid fa-graduation-cap"></i></div><div><p class="text-xs font-bold text-gray-800">Moderasi Kelas Baru</p><p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $pending_classes ?></strong> pengajuan kelas baru menunggu persetujuan Anda.</p></div></a>
                                 <?php endif; ?>
                                 <?php if ($pending_activity > 0): ?>
-                                <a href="approve_kegiatan.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition"><div class="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5 text-xs"><i class="fa-solid fa-calendar-days"></i></div><div><p class="text-xs font-bold text-gray-800">Moderasi Kegiatan Baru</p><p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $pending_activity ?></strong> kegiatan baru menunggu persetujuan.</p></div></a>
+                                <a href="manage_kegiatan.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition"><div class="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5 text-xs"><i class="fa-solid fa-calendar-days"></i></div><div><p class="text-xs font-bold text-gray-800">Moderasi Kegiatan Baru</p><p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $pending_activity ?></strong> kegiatan baru menunggu persetujuan.</p></div></a>
                                 <?php endif; ?>
                                 <?php if ($pending_book > 0): ?>
-                                <a href="approve_buku.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition"><div class="w-8 h-8 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 mt-0.5 text-xs"><i class="fa-solid fa-book"></i></div><div><p class="text-xs font-bold text-gray-800">Moderasi Buku Baru</p><p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $pending_book ?></strong> buku baru menunggu persetujuan.</p></div></a>
+                                <a href="manage_buku.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition"><div class="w-8 h-8 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 mt-0.5 text-xs"><i class="fa-solid fa-book"></i></div><div><p class="text-xs font-bold text-gray-800">Moderasi Buku Baru</p><p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $pending_book ?></strong> buku baru menunggu persetujuan.</p></div></a>
                                 <?php endif; ?>
                                 <?php if ($pending_post > 0): ?>
-                                <a href="approve_post.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition"><div class="w-8 h-8 rounded-full bg-pink-100 text-pink-700 flex items-center justify-center shrink-0 mt-0.5 text-xs"><i class="fa-solid fa-newspaper"></i></div><div><p class="text-xs font-bold text-gray-800">Moderasi Postingan</p><p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $pending_post ?></strong> postingan baru menunggu persetujuan.</p></div></a>
+                                <a href="manage_post.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition"><div class="w-8 h-8 rounded-full bg-pink-100 text-pink-700 flex items-center justify-center shrink-0 mt-0.5 text-xs"><i class="fa-solid fa-newspaper"></i></div><div><p class="text-xs font-bold text-gray-800">Moderasi Postingan</p><p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $pending_post ?></strong> postingan baru menunggu persetujuan.</p></div></a>
                                 <?php endif; ?>
                             <?php else: ?>
                                 <div class="p-4 text-center text-xs text-gray-400"><i class="fa-regular fa-circle-check text-emerald-500 text-base mb-1 block"></i>Tidak ada notifikasi baru.</div>

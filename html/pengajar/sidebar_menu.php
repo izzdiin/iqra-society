@@ -18,24 +18,28 @@ $current_page = basename($_SERVER['PHP_SELF']);
     <a href="create_book.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'create_book.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
         <i class="fa-solid fa-book"></i> Buku & EBook
     </a>
-    <a href="analisa.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'analisa.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
-        <i class="fa-solid fa-chart-line"></i> Analisa Tren
-    </a>
-    <a href="discussions.php" class="flex items-center justify-between px-4 py-3 rounded-xl transition <?= ($current_page == 'discussions.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
-        <div class="flex items-center gap-3">
+    <span class="flex items-center justify-between px-4 py-3 rounded-xl text-emerald-200/50 cursor-not-allowed" aria-disabled="true" title="Fitur sedang disiapkan">
+        <span class="flex items-center gap-3"><i class="fa-solid fa-chart-line"></i> Analisa Tren</span>
+        <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-900/70 text-emerald-200/80">Segera</span>
+    </span>
+    <span class="flex items-center justify-between px-4 py-3 rounded-xl text-emerald-200/50 cursor-not-allowed" aria-disabled="true" title="Fitur sedang disiapkan">
+        <span class="flex items-center gap-3">
             <i class="fa-solid fa-comments"></i> Diskusi & Tanya Jawab
-        </div>
+        </span>
         <?php if (($active_discussions ?? 0) > 0): ?>
-            <span class="<?= ($current_page == 'discussions.php') ? 'bg-amber-400 text-emerald-950' : 'bg-amber-500 text-white' ?> text-[10px] px-2 py-0.5 rounded-full font-bold"><?= $active_discussions ?></span>
+            <span class="bg-amber-500/80 text-white text-[10px] px-2 py-0.5 rounded-full font-bold"><?= $active_discussions ?></span>
+        <?php else: ?>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-900/70 text-emerald-200/80">Segera</span>
         <?php endif; ?>
-    </a>
+    </span>
     <a href="keuangan.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'keuangan.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
         <i class="fa-solid fa-wallet"></i> Keuangan
     </a>
     <a href="profile.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'profile.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
         <i class="fa-solid fa-user-gear"></i> Profil
     </a>
-    <a href="setting.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'setting.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
-        <i class="fa-solid fa-gears"></i> Pengaturan
-    </a>
+    <span class="flex items-center justify-between px-4 py-3 rounded-xl text-emerald-200/50 cursor-not-allowed" aria-disabled="true" title="Fitur sedang disiapkan">
+        <span class="flex items-center gap-3"><i class="fa-solid fa-gears"></i> Pengaturan</span>
+        <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-900/70 text-emerald-200/80">Segera</span>
+    </span>
 </nav>

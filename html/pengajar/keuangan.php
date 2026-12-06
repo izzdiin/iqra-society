@@ -4,6 +4,7 @@ require_once __DIR__ . '/../includes/earnings_helper.php';
 check_access(['super_administrator', 'administrator', 'pengajar']);
 
 $teacher_id = (int)($_SESSION['user_id'] ?? 0);
+$is_admin_preview = iqra_is_admin_role();
 $success = '';
 $error = '';
 
@@ -15,17 +16,26 @@ $withdrawal_fee = (float)earn_setting($conn, 'withdrawal_fee', '7500');
 // Notif diskusi (header standar)
 $active_discussions = 0;
 if ($conn->query("SHOW TABLES LIKE 'discussions'")->num_rows > 0) {
-    $st_d = $conn->prepare("SELECT COUNT(*) AS total FROM discussions WHERE instructor_id = ? AND status = 'pending'");
-    if ($st_d) {
-        $st_d->bind_param("i", $teacher_id);
-        $st_d->execute();
-        $active_discussions = (int)($st_d->get_result()->fetch_assoc()['total'] ?? 0);
-        $st_d->close();
+    if ($is_admin_preview) {
+        $q_d = $conn->query("SELECT COUNT(*) AS total FROM discussions WHERE status = 'pending'");
+        if ($q_d) {
+            $active_discussions = (int)($q_d->fetch_assoc()['total'] ?? 0);
+        }
+    } else {
+        $st_d = $conn->prepare("SELECT COUNT(*) AS total FROM discussions WHERE instructor_id = ? AND status = 'pending'");
+        if ($st_d) {
+            $st_d->bind_param("i", $teacher_id);
+            $st_d->execute();
+            $active_discussions = (int)($st_d->get_result()->fetch_assoc()['total'] ?? 0);
+            $st_d->close();
+        }
     }
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
+    if ($is_admin_preview) {
+        $error = 'Mode Preview Admin bersifat hanya-baca. Kelola penarikan melalui Admin → Bagi Hasil.';
+    } elseif (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
         $error = 'Token keamanan tidak valid.';
     } else {
         $action = $_POST['action'] ?? '';
@@ -64,19 +74,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$bal = earn_balance($conn, $teacher_id);
+if ($is_admin_preview) {
+    $bal = ['pending' => 0, 'available' => 0, 'reserved' => 0, 'lifetime' => 0];
+    $q_b = $conn->query("SELECT status, COALESCE(SUM(net),0) AS s FROM seller_earnings GROUP BY status");
+    if ($q_b) {
+        while ($r = $q_b->fetch_assoc()) {
+            $s = $r['status'];
+            if (isset($bal[$s])) $bal[$s] = (float)$r['s'];
+            if ($s !== 'void') $bal['lifetime'] += (float)$r['s'];
+        }
+    }
+    $q_r = $conn->query("SELECT COALESCE(SUM(amount),0) AS s FROM withdrawals WHERE status = 'requested'");
+    if ($q_r) {
+        $bal['reserved'] = (float)($q_r->fetch_assoc()['s'] ?? 0);
+    }
+    $bal['available'] = max(0, $bal['available'] - $bal['reserved']);
 
-$st = $conn->prepare("SELECT item_name, item_type, gross, commission_pct, net, status, created_at, available_at FROM seller_earnings WHERE teacher_id = ? ORDER BY id DESC LIMIT 100");
-$st->bind_param("i", $teacher_id);
-$st->execute();
-$sales = $st->get_result()->fetch_all(MYSQLI_ASSOC);
-$st->close();
+    $sales = $conn->query("SELECT item_name, item_type, gross, commission_pct, net, status, created_at, available_at FROM seller_earnings ORDER BY id DESC LIMIT 100")->fetch_all(MYSQLI_ASSOC);
+    $wds   = $conn->query("SELECT * FROM withdrawals ORDER BY id DESC LIMIT 50")->fetch_all(MYSQLI_ASSOC);
+} else {
+    $bal = earn_balance($conn, $teacher_id);
 
-$st = $conn->prepare("SELECT * FROM withdrawals WHERE teacher_id = ? ORDER BY id DESC LIMIT 50");
-$st->bind_param("i", $teacher_id);
-$st->execute();
-$wds = $st->get_result()->fetch_all(MYSQLI_ASSOC);
-$st->close();
+    $st = $conn->prepare("SELECT item_name, item_type, gross, commission_pct, net, status, created_at, available_at FROM seller_earnings WHERE teacher_id = ? ORDER BY id DESC LIMIT 100");
+    $st->bind_param("i", $teacher_id);
+    $st->execute();
+    $sales = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    $st->close();
+
+    $st = $conn->prepare("SELECT * FROM withdrawals WHERE teacher_id = ? ORDER BY id DESC LIMIT 50");
+    $st->bind_param("i", $teacher_id);
+    $st->execute();
+    $wds = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    $st->close();
+}
 
 $st_badge = [
     'pending' => 'bg-amber-100 text-amber-700', 'available' => 'bg-emerald-100 text-emerald-700',
@@ -96,6 +126,7 @@ if (!in_array($tab, ['tarik', 'riwayat', 'terjual'], true)) $tab = 'tarik';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Keuangan - Panel Pengajar</title>
     <link rel="icon" type="image/x-icon" href="../asset/img/favicon.png">
     <script src="https://cdn.tailwindcss.com"></script>
@@ -181,7 +212,7 @@ if (!in_array($tab, ['tarik', 'riwayat', 'terjual'], true)) $tab = 'tarik';
 
                             <div class="divide-y divide-gray-50 max-h-60 overflow-y-auto">
                                 <?php if (($active_discussions ?? 0) > 0): ?>
-                                    <a href="discussions.php" class="flex items-start gap-3 p-3 hover:bg-emerald-50/50 transition">
+                                    <div class="flex items-start gap-3 p-3">
                                         <div class="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5 text-xs">
                                             <i class="fa-solid fa-comments"></i>
                                         </div>
@@ -189,7 +220,7 @@ if (!in_array($tab, ['tarik', 'riwayat', 'terjual'], true)) $tab = 'tarik';
                                             <p class="text-xs font-bold text-gray-800">Diskusi Baru</p>
                                             <p class="text-[10px] text-gray-500 mt-0.5">Ada <strong><?= $active_discussions ?></strong> pertanyaan menunggu tanggapan Anda.</p>
                                         </div>
-                                    </a>
+                                    </div>
                                 <?php else: ?>
                                     <div class="p-4 text-center text-xs text-gray-400">
                                         <i class="fa-regular fa-circle-check text-emerald-500 text-base mb-1 block"></i>
@@ -203,6 +234,7 @@ if (!in_array($tab, ['tarik', 'riwayat', 'terjual'], true)) $tab = 'tarik';
             </header>
 
             <main class="p-6 md:p-6 w-full space-y-6">
+                <?= $is_admin_preview ? iqra_render_admin_preview_banner('Keuangan Pengajar (Agregat Semua Pengajar)') : '' ?>
                 <?php if ($error): ?><div class="bg-red-50 border border-red-200 text-red-700 text-xs font-bold rounded-xl px-4 py-3"><?= htmlspecialchars($error) ?></div><?php endif; ?>
                 <?php if ($success): ?><div class="bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold rounded-xl px-4 py-3"><?= htmlspecialchars($success) ?></div><?php endif; ?>
 
@@ -246,7 +278,8 @@ if (!in_array($tab, ['tarik', 'riwayat', 'terjual'], true)) $tab = 'tarik';
                             <div><label class="block text-[11px] font-bold text-gray-500 mb-1">Nama Pemilik Rekening</label>
                                 <input type="text" name="account_name" required placeholder="Nama sesuai rekening" class="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-emerald-500"></div>
                             <div class="sm:col-span-2">
-                                <button class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-6 py-3 rounded-xl <?= $bal['available'] < $min_withdrawal ? 'opacity-40 cursor-not-allowed' : '' ?>" <?= $bal['available'] < $min_withdrawal ? 'disabled' : '' ?>>Ajukan Penarikan</button>
+                                <?php $withdraw_disabled = $is_admin_preview || $bal['available'] < $min_withdrawal; ?>
+                                <button type="submit" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-6 py-3 rounded-xl <?= $withdraw_disabled ? 'opacity-40 cursor-not-allowed' : '' ?>" <?= $withdraw_disabled ? 'disabled aria-disabled="true"' : '' ?>><?= $is_admin_preview ? 'Ajukan Penarikan (Nonaktif di Preview)' : 'Ajukan Penarikan' ?></button>
                             </div>
                         </form>
                     </div>
@@ -268,13 +301,15 @@ if (!in_array($tab, ['tarik', 'riwayat', 'terjual'], true)) $tab = 'tarik';
                                     <td class="py-2.5 pr-3"><span class="px-2 py-1 rounded-full text-[10px] font-bold <?= $wd_badge[$w['status']] ?? '' ?>"><?= $wd_label[$w['status']] ?? $w['status'] ?></span>
                                         <?php if (!empty($w['admin_note'])): ?><p class="text-[10px] text-gray-400 mt-1"><?= htmlspecialchars($w['admin_note']) ?></p><?php endif; ?></td>
                                     <td class="py-2.5">
-                                        <?php if ($w['status'] === 'requested'): ?>
+                                        <?php if ($w['status'] === 'requested' && !$is_admin_preview): ?>
                                         <form method="POST" onsubmit="return confirm('Batalkan pengajuan ini?')">
                                             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                             <input type="hidden" name="action" value="cancel_withdraw">
                                             <input type="hidden" name="wid" value="<?= (int)$w['id'] ?>">
                                             <button class="text-[11px] font-bold text-red-500 hover:text-red-700">Batalkan</button>
                                         </form>
+                                        <?php elseif ($w['status'] === 'requested'): ?>
+                                            <span class="text-[11px] text-gray-400">Preview</span>
                                         <?php else: ?><span class="text-gray-300">—</span><?php endif; ?>
                                     </td>
                                 </tr>

@@ -90,8 +90,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $target_path  = $upload_dir . $new_filename;
 
                         if (move_uploaded_file($file_tmp, $target_path)) {
-                            if (!empty($user['avatar']) && file_exists($upload_dir . $user['avatar'])) {
-                                unlink($upload_dir . $user['avatar']);
+                            $old_avatar = basename((string) ($user['avatar'] ?? ''));
+                            if (!empty($user['avatar']) && !preg_match('#^https?://#i', (string) $user['avatar']) && $old_avatar !== '' && is_file($upload_dir . $old_avatar)) {
+                                unlink($upload_dir . $old_avatar);
                             }
                             $avatar_filename = $new_filename;
                         } else {
@@ -106,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if ($stmt_up->execute()) {
                         log_activity('UPDATE', 'profil', "Memperbarui profil sendiri", $user_id);
-                        $_SESSION['username'] = $fullname;
+                        $_SESSION['fullname'] = $fullname;
                         $_SESSION['avatar']   = $avatar_filename;
                         $success = "Profil berhasil diperbarui!";
                         
@@ -163,6 +164,7 @@ $pending_notifications = $pending_count_query ? (int) $pending_count_query->fetc
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Pengaturan Profil - Iqra' Society</title>
     <link rel="icon" type="image/x-icon" href="../asset/img/favicon.png">
     <link rel="apple-touch-icon" sizes="180x180" href="../asset/img/favicon.png">
@@ -201,8 +203,8 @@ $pending_notifications = $pending_count_query ? (int) $pending_count_query->fetc
             <!-- Header Mobile Drawer: PROFIL / AVATAR USER -->
             <div class="flex items-center justify-between pb-6 mb-6 border-b border-emerald-900">
                 <div class="flex items-center gap-3 overflow-hidden">
-                    <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                        <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
+                    <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                        <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border border-emerald-600 shrink-0">
                     <?php else: ?>
                         <div class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm shrink-0">
                             <?= strtoupper(substr($_SESSION['username'] ?? 'U', 0, 1)) ?>
@@ -236,8 +238,8 @@ $pending_notifications = $pending_count_query ? (int) $pending_count_query->fetc
             <div class="p-6">
                 <!-- INFORMASI PROFIL USER (Pengganti Logo) -->
                 <div class="flex items-center gap-3 pb-6 mb-6 border-b border-emerald-900/80">
-                    <?php if (!empty($_SESSION['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $_SESSION['avatar'])): ?>
-                        <img src="../uploads/avatars/<?= htmlspecialchars($_SESSION['avatar']) ?>" alt="Avatar" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shrink-0">
+                    <?php $__iqra_avatar_src = iqra_avatar_url($_SESSION['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                        <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-10 h-10 rounded-full object-cover border-2 border-emerald-500 shrink-0">
                     <?php else: ?>
                         <div class="w-10 h-10 rounded-full bg-emerald-800 text-lime-400 border border-emerald-600 flex items-center justify-center font-bold text-sm shrink-0 shadow-inner">
                             <?= strtoupper(substr($_SESSION['username'] ?? 'U', 0, 1)) ?>
@@ -370,8 +372,8 @@ $pending_notifications = $pending_count_query ? (int) $pending_count_query->fetc
                         <!-- Preview & Upload Avatar -->
                         <div class="flex items-center gap-5">
                             <div class="relative shrink-0">
-                                <?php if (!empty($user['avatar']) && file_exists(__DIR__ . '/../uploads/avatars/' . $user['avatar'])): ?>
-                                    <img src="../uploads/avatars/<?= htmlspecialchars($user['avatar']) ?>" alt="Avatar" class="w-20 h-20 rounded-full object-cover border-2 border-emerald-600 shadow-sm">
+                                <?php $__iqra_avatar_src = iqra_avatar_url($user['avatar'] ?? null, '../uploads/avatars/'); if ($__iqra_avatar_src !== null): ?>
+                                    <img src="<?= htmlspecialchars($__iqra_avatar_src, ENT_QUOTES, 'UTF-8') ?>" referrerpolicy="no-referrer" alt="Avatar" class="w-20 h-20 rounded-full object-cover border-2 border-emerald-600 shadow-sm">
                                 <?php else: ?>
                                     <div class="w-20 h-20 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-2xl border-2 border-emerald-600 shadow-sm">
                                         <?= strtoupper(substr($user['fullname'], 0, 1)) ?>

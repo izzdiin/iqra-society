@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../../config.php';
+require_once __DIR__ . '/avatar_helper.php';
 
 function check_access(array $allowed_roles): void {
     if (!isset($_SESSION['is_logged_in']) || $_SESSION['is_logged_in'] !== true) {
