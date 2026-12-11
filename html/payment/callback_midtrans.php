@@ -64,35 +64,25 @@ if ($transaction_status === 'capture') {
 
 if ($new_status === null) { http_response_code(422); exit('Unsupported status'); }
 
-// Update transactions (buku/kelas)
-$stmt = $conn->prepare("UPDATE transactions SET payment_status = ?, updated_at = NOW() WHERE merchant_ref = ? AND payment_gateway = 'midtrans' AND payment_status <> 'PAID'");
-$stmt->bind_param("ss", $new_status, $order_id);
-$stmt->execute();
-$affected1 = $stmt->affected_rows;
-$stmt->close();
-
-// Update donasi_transactions
-$stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ? AND transaction_status NOT IN ('settlement', 'capture')");
-$donasi_status = ['PAID' => 'settlement', 'UNPAID' => 'pending', 'FAILED' => 'failure'][$new_status];
-$stmt->bind_param("ss", $donasi_status, $order_id);
-$stmt->execute();
-$affected2 = $stmt->affected_rows;
-$stmt->close();
-
-cb_log("Update: $order_id -> $new_status (transactions: $affected1, donasi: $affected2)");
-
-// Bagi hasil: catat earning bila transaksi PAID (idempotent)
-if ($new_status === 'PAID' && $affected1 > 0) {
-    require_once __DIR__ . '/../includes/earnings_helper.php';
-    $eid = earn_record($conn, $order_id);
-    if ($eid > 0) cb_log("Earning tercatat: id=$eid untuk $order_id");
-
-    // Fulfillment: beri hak akses pembeli (enrollment kelas berbayar)
-    require_once __DIR__ . '/../includes/fulfillment_helper.php';
-    if (iqra_fulfill_paid($conn, $order_id)) {
-        cb_log("Fulfillment selesai untuk $order_id");
+require_once __DIR__ . '/../includes/payment_integrity.php';
+try {
+    $handled = iqra_apply_purchase($conn, 'midtrans', $order_id, $new_status, $gross_amount);
+    if (!$handled) {
+        // Donation routing requires explicit gateway binding and fee verification.
+        // Preserve legacy donation handler until its schema and gateway contract are verified.
+        $stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ? AND transaction_status NOT IN ('settlement', 'capture') AND (payment_type IS NULL OR payment_type <> 'tripay')");
+        $donasi_status = ['PAID' => 'settlement', 'UNPAID' => 'pending', 'FAILED' => 'failure'][$new_status];
+        $stmt->bind_param('ss', $donasi_status, $order_id);
+        $stmt->execute();
+        $stmt->close();
     }
+} catch (DomainException $e) {
+    http_response_code(409);
+    exit('Payment requires reconciliation');
+} catch (Throwable $e) {
+    error_log('[payment_callback] processing failed: ' . get_class($e));
+    http_response_code(503);
+    exit('Retry required');
 }
-
 http_response_code(200);
 echo "OK";
