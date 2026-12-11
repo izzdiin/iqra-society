@@ -717,7 +717,7 @@ try {
     /*
      * payment_type akan diisi melalui Midtrans Notification/Webhook.
      */
-    $paymentType = null;
+    $paymentType = 'midtrans';
 
     $snapToken = null;
 
