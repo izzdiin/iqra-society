@@ -61,3 +61,31 @@ function iqra_tripay_order_amount(array $data): string {
     if ($net <= 0) throw new DomainException('Invalid Tripay amount');
     return intdiv($net, 100) . '.' . str_pad((string)($net % 100), 2, '0', STR_PAD_LEFT);
 }
+
+function iqra_apply_donation(mysqli $conn, string $gateway, string $ref, string $status, $amount): bool {
+    $conn->begin_transaction();
+    try {
+        $st = $conn->prepare('SELECT order_id, amount, payment_type, transaction_status FROM donasi_transactions WHERE order_id = ? FOR UPDATE');
+        $st->bind_param('s', $ref);
+        $st->execute();
+        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+        $st->close();
+        if (count($rows) !== 1) throw new DomainException('Unknown or ambiguous donation');
+        $d = $rows[0];
+        // Legacy Midtrans donation rows were created with NULL payment_type.
+        // Require explicit migration before accepting those rows.
+        if ($d['payment_type'] !== $gateway || iqra_payment_minor($d['amount']) !== iqra_payment_minor($amount)) throw new DomainException('Donation mismatch');
+        if (!in_array($d['transaction_status'], ['settlement', 'capture'], true) &&
+            ($status === 'settlement' || $d['transaction_status'] === 'pending')) {
+            $st = $conn->prepare('UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ?');
+            $st->bind_param('ss', $status, $ref);
+            $st->execute();
+            $st->close();
+        }
+        $conn->commit();
+        return true;
+    } catch (Throwable $e) {
+        $conn->rollback();
+        throw $e;
+    }
+}
