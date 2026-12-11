@@ -27,6 +27,7 @@ RewriteRule ^payment/bayar/([A-Z0-9-]+)/?$ payment/bayar.php?ref=$1 [L,QSA]
 RewriteRule ^payment/bayar-donasi/([A-Z0-9-]+)/?$ payment/bayar_donasi.php?ref=$1 [L,QSA]
 RewriteRule ^kelas/?$ pages/kelas.php [L]
 RewriteRule ^tentang-kami/?$ pages/tentang-kami.php [L]
+RewriteRule ^legalitas/?$ pages/legalitas.php [L]
 RewriteRule ^kebijakan-privasi/?$ pages/kebijakan-privasi.php [L]
 RewriteRule ^syarat-ketentuan/?$ pages/syarat-ketentuan.php [L]
 
