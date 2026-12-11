@@ -100,12 +100,25 @@ if (!$user) {
 $is_new_user = false;
 $session_avatar = $picture;
 if ($user) {
+    if (!empty($user['google_id']) && !hash_equals((string)$user['google_id'], $google_id)) {
+        http_response_code(403);
+        exit('Pengaitan akun Google tidak dapat dilakukan.');
+    }
     // User sudah ada - update google_id jika belum terhubung
     if (empty($user['google_id'])) {
-        $stmt = $conn->prepare("UPDATE users SET google_id = ?, auth_provider = 'google', avatar_url = ? WHERE id = ?");
+        if (in_array($user['role'], ['admin', 'administrator', 'super_admin', 'super_administrator'], true)) {
+            http_response_code(403);
+            exit('Hubungi administrator untuk pengaitan akun.');
+        }
+        $stmt = $conn->prepare("UPDATE users SET google_id = ?, auth_provider = 'google', avatar_url = ? WHERE id = ? AND (google_id IS NULL OR google_id = '')");
         $stmt->bind_param("ssi", $google_id, $picture, $user['id']);
         $stmt->execute();
+        $linked = $stmt->affected_rows === 1;
         $stmt->close();
+        if (!$linked) {
+            http_response_code(409);
+            exit('Pengaitan akun berubah. Silakan coba lagi.');
+        }
     }
     $user_id = (int) $user['id'];
     $username = $user['username'];
