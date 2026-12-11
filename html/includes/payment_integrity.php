@@ -62,7 +62,7 @@ function iqra_tripay_order_amount(array $data): string {
     return intdiv($net, 100) . '.' . str_pad((string)($net % 100), 2, '0', STR_PAD_LEFT);
 }
 
-function iqra_apply_donation(mysqli $conn, string $gateway, string $ref, string $status, $amount): bool {
+function iqra_apply_donation(mysqli $conn, string $gateway, string $ref, string $status, $amount, string $reference = ''): bool {
     $conn->begin_transaction();
     try {
         $st = $conn->prepare('SELECT order_id, amount, payment_type, transaction_status FROM donasi_transactions WHERE order_id = ? FOR UPDATE');
@@ -75,6 +75,14 @@ function iqra_apply_donation(mysqli $conn, string $gateway, string $ref, string 
         // Legacy Midtrans donation rows were created with NULL payment_type.
         // Require explicit migration before accepting those rows.
         if ($d['payment_type'] !== $gateway || iqra_payment_minor($d['amount']) !== iqra_payment_minor($amount)) throw new DomainException('Donation mismatch');
+        if ($gateway === 'tripay') {
+            $st = $conn->prepare("SELECT gateway_reference FROM gateway_creation_attempts WHERE order_ref=? AND gateway='tripay' AND order_kind='donation' AND state='created' FOR UPDATE");
+            $st->bind_param('s', $ref);
+            $st->execute();
+            $attempt = $st->get_result()->fetch_assoc();
+            $st->close();
+            if (!$attempt || $reference === '' || $attempt['gateway_reference'] !== $reference) throw new DomainException('Donation reference mismatch');
+        }
         if (!in_array($d['transaction_status'], ['settlement', 'capture'], true) &&
             ($status === 'settlement' || $d['transaction_status'] === 'pending')) {
             $st = $conn->prepare('UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ?');
