@@ -77,7 +77,7 @@ require_once __DIR__ . '/../includes/payment_integrity.php';
 try {
     $handled = iqra_apply_purchase($conn, 'tripay', $merchant_ref, $new_status, iqra_tripay_order_amount($data), $reference);
     if (!$handled) {
-        iqra_apply_donation($conn, 'tripay', $merchant_ref, $donasi_status, iqra_tripay_order_amount($data));
+        iqra_apply_donation($conn, 'tripay', $merchant_ref, $donasi_status, iqra_tripay_order_amount($data), $reference);
     }
 } catch (DomainException $e) {
     http_response_code(409);
