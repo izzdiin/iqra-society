@@ -46,6 +46,33 @@ if ($server_key === '' || !is_string($signature_key) || !hash_equals($expected, 
     exit;
 }
 
+// The notification signature does not authenticate transaction_status.
+if (!is_string($order_id) || !preg_match('/\A[A-Za-z0-9_-]{1,100}\z/', $order_id)) {
+    http_response_code(400);
+    exit('Invalid order');
+}
+$base = str_starts_with($server_key, 'SB-Mid-server') ? 'https://api.sandbox.midtrans.com' : 'https://api.midtrans.com';
+$ch = curl_init($base . '/v2/' . rawurlencode($order_id) . '/status');
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Accept: application/json', 'Authorization: Basic ' . base64_encode($server_key . ':')],
+    CURLOPT_CONNECTTIMEOUT => 5,
+    CURLOPT_TIMEOUT => 15,
+    CURLOPT_FOLLOWLOCATION => false,
+]);
+$verified_raw = curl_exec($ch);
+$http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+$verified = is_string($verified_raw) ? json_decode($verified_raw, true) : null;
+if ($http !== 200 || !is_array($verified) || ($verified['order_id'] ?? null) !== $order_id ||
+    !isset($verified['gross_amount'], $verified['transaction_status'])) {
+    http_response_code(503);
+    exit('Status verification unavailable');
+}
+$gross_amount = $verified['gross_amount'];
+$transaction_status = $verified['transaction_status'];
+$fraud_status = $verified['fraud_status'] ?? '';
+
 // Tentukan status baru
 $new_status = null;
 if ($transaction_status === 'capture') {
@@ -68,13 +95,8 @@ require_once __DIR__ . '/../includes/payment_integrity.php';
 try {
     $handled = iqra_apply_purchase($conn, 'midtrans', $order_id, $new_status, $gross_amount);
     if (!$handled) {
-        // Donation routing requires explicit gateway binding and fee verification.
-        // Preserve legacy donation handler until its schema and gateway contract are verified.
-        $stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ? AND transaction_status NOT IN ('settlement', 'capture') AND (payment_type IS NULL OR payment_type <> 'tripay')");
         $donasi_status = ['PAID' => 'settlement', 'UNPAID' => 'pending', 'FAILED' => 'failure'][$new_status];
-        $stmt->bind_param('ss', $donasi_status, $order_id);
-        $stmt->execute();
-        $stmt->close();
+        iqra_apply_donation($conn, 'midtrans', $order_id, $donasi_status, $gross_amount);
     }
 } catch (DomainException $e) {
     http_response_code(409);
