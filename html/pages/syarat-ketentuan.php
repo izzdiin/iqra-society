@@ -3,6 +3,12 @@ $page_title       = "Syarat & Ketentuan - IQRA Society";
 $page_description = "Syarat & Ketentuan penggunaan platform IQRA Society (iqrasociety.id) yang dikelola Yayasan Granada Madani Peduli: akun dan peran pengguna, pembelian kelas dan buku, donasi, bagi hasil dan penarikan saldo pengajar, pengembalian dana, dan penyelesaian sengketa.";
 $page_keywords    = "Syarat dan Ketentuan, IQRA Society, Ketentuan Layanan";
 
+$active_nav       = 'tentang';
+$layout_config    = [
+    'active_nav' => 'tentang',
+    'body_class' => 'bg-gray-50 text-gray-800 antialiased w-full flex flex-col min-h-screen',
+];
+
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
@@ -14,15 +20,16 @@ require_once __DIR__ . '/../includes/header.php';
     .legal-doc ul { list-style: disc; }
     .legal-doc ol { list-style: decimal; }
     .legal-doc li { margin-bottom: 0.35rem; }
+    .legal-doc .table-scroll table { margin: 0; min-width: 520px; }
     .legal-doc table { width: 100%; border-collapse: collapse; margin: 1rem 0 1.25rem; font-size: 0.9rem; }
     .legal-doc th { background: #ecfdf5; color: #065f46; text-align: left; padding: 0.6rem 0.75rem; border: 1px solid #d1fae5; font-weight: 600; }
     .legal-doc td { padding: 0.6rem 0.75rem; border: 1px solid #e5e7eb; color: #374151; vertical-align: top; line-height: 1.6; }
     .legal-doc strong { color: #111827; }
 </style>
 
-<main class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-    <article class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-10 legal-doc">
-        <p class="text-xs font-semibold tracking-widest text-emerald-600 uppercase" style="margin-bottom:0.25rem;">IQRA Society &mdash; iqrasociety.id</p>
+<main id="main-content" class="w-full min-w-0 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-grow">
+    <article class="min-w-0 bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-10 legal-doc">
+        <p class="text-xs font-semibold tracking-widest text-emerald-700 uppercase" style="margin-bottom:0.25rem;">IQRA Society &mdash; iqrasociety.id</p>
         <h1 class="text-3xl md:text-4xl font-bold text-gray-900 mb-3">Syarat &amp; Ketentuan</h1>
         <p class="text-sm text-gray-500" style="margin-bottom:1.5rem;">
             Diterbitkan oleh <strong>Yayasan Granada Madani Peduli</strong>, pengelola IQRA Society<br>

@@ -662,28 +662,36 @@ $current_url = $site_url . ($current_path === '' ? '/' : $current_path);
         <div x-show="activeTab === 'profil'" x-cloak class="space-y-6">
             <div class="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-sm max-w-2xl mx-auto">
                 <h2 class="text-lg font-extrabold text-gray-900 mb-2">Pengaturan Profil Member</h2>
-                <p class="text-xs text-gray-500 mb-6">Perbarui informasi data diri dan kata sandi akun Anda.</p>
+                <p class="text-xs text-gray-500 mb-4">Informasi akun pembelajar yang terdaftar saat ini.</p>
 
-                <form onsubmit="event.preventDefault(); alert('Perubahan profil berhasil disimpan!');" class="space-y-4 text-xs">
+                <div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 leading-relaxed flex items-start gap-2.5" role="status">
+                    <i class="fa-solid fa-circle-info text-amber-700 mt-0.5 shrink-0" aria-hidden="true"></i>
                     <div>
-                        <label class="block font-bold text-gray-700 mb-1">Nama Lengkap</label>
-                        <input type="text" value="<?= htmlspecialchars($fullname) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-emerald-600 font-medium">
+                        <p class="font-bold">Pembaruan profil mandiri sedang disiapkan integrasinya.</p>
+                        <p class="mt-0.5">Untuk mengubah nama, nomor WhatsApp, atau kata sandi saat ini, silakan hubungi tim kami melalui email <a href="mailto:support@iqrasociety.id" class="font-bold underline text-emerald-800">support@iqrasociety.id</a>.</p>
+                    </div>
+                </div>
+
+                <form action="" method="POST" class="space-y-4 text-xs">
+                    <div>
+                        <label for="member-fullname" class="block font-bold text-gray-700 mb-1">Nama Lengkap</label>
+                        <input id="member-fullname" name="fullname" type="text" autocomplete="name" value="<?= htmlspecialchars($fullname) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 font-medium cursor-not-allowed" disabled>
                     </div>
                     <div>
-                        <label class="block font-bold text-gray-700 mb-1">Email</label>
-                        <input type="email" value="<?= htmlspecialchars($email) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:outline-none" disabled>
-                        <span class="text-[10px] text-gray-400 mt-1 block">Email tidak dapat diubah secara mandiri. Hubungi admin jika diperlukan.</span>
+                        <label for="member-email" class="block font-bold text-gray-700 mb-1">Email</label>
+                        <input id="member-email" name="email" type="email" autocomplete="email" value="<?= htmlspecialchars($email) ?>" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 cursor-not-allowed" disabled>
+                        <span class="text-[10px] text-gray-500 mt-1 block">Email tidak dapat diubah secara mandiri. Hubungi admin jika diperlukan.</span>
                     </div>
                     <div>
-                        <label class="block font-bold text-gray-700 mb-1">Nomor WhatsApp</label>
-                        <input type="text" value="<?= htmlspecialchars($no_hp) ?>" placeholder="+62 812-xxxx-xxxx" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-emerald-600 font-medium">
+                        <label for="member-phone" class="block font-bold text-gray-700 mb-1">Nomor WhatsApp</label>
+                        <input id="member-phone" name="no_hp" type="tel" autocomplete="tel" value="<?= htmlspecialchars($no_hp) ?>" placeholder="+62 812-xxxx-xxxx" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 font-medium cursor-not-allowed" disabled>
                     </div>
                     <div class="pt-2 border-t border-gray-100">
-                        <label class="block font-bold text-gray-700 mb-1">Kata Sandi Baru (Opsional)</label>
-                        <input type="password" placeholder="Kosongkan jika tidak ingin mengubah sandi" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-emerald-600 font-medium">
+                        <label for="member-new-password" class="block font-bold text-gray-700 mb-1">Kata Sandi Baru (Opsional)</label>
+                        <input id="member-new-password" name="new_password" type="password" autocomplete="new-password" placeholder="Fitur ubah sandi mandiri segera hadir" class="w-full px-3 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-600 font-medium cursor-not-allowed" disabled>
                     </div>
-                    <button type="submit" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 rounded-xl transition shadow-md">
-                        Simpan Perubahan
+                    <button type="submit" disabled title="Menunggu integrasi endpoint backend" class="w-full bg-gray-200 text-gray-600 font-bold py-3 rounded-xl cursor-not-allowed">
+                        Simpan Perubahan (Segera Hadir)
                     </button>
                 </form>
             </div>

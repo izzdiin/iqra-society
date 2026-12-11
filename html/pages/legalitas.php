@@ -3,6 +3,12 @@ $page_title       = "Legalitas & Status Nirlaba - IQRA Society";
 $page_description = "Identitas hukum IQRA Society: komunitas sosial-edukasi yang dikelola Yayasan Granada Madani Peduli, badan hukum nirlaba berdasarkan SK Kemenkumham No. AHU-0004921.AH.01.04.Tahun 2025, beserta alamat, pengurus, dan komitmen transparansi.";
 $page_keywords    = "Legalitas IQRA Society, Yayasan Granada Madani Peduli, SK Kemenkumham, Akta Notaris, organisasi nirlaba, yayasan sosial pendidikan";
 
+$active_nav       = 'tentang';
+$layout_config    = [
+    'active_nav' => 'tentang',
+    'body_class' => 'bg-gray-50 text-gray-800 antialiased w-full flex flex-col min-h-screen',
+];
+
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
@@ -45,6 +51,7 @@ require_once __DIR__ . '/../includes/header.php';
     .legal-doc ul { list-style: disc; }
     .legal-doc ol { list-style: decimal; }
     .legal-doc li { margin-bottom: 0.4rem; }
+    .legal-doc .table-scroll table { margin: 0; min-width: 520px; }
     .legal-doc table { width: 100%; border-collapse: collapse; margin: 1rem 0 1.25rem; font-size: 0.9rem; }
     .legal-doc th { background: #ecfdf5; color: #065f46; text-align: left; padding: 0.65rem 0.8rem; border: 1px solid #d1fae5; font-weight: 600; width: 34%; }
     .legal-doc td { padding: 0.65rem 0.8rem; border: 1px solid #e5e7eb; color: #374151; vertical-align: top; line-height: 1.6; }
@@ -52,9 +59,9 @@ require_once __DIR__ . '/../includes/header.php';
     .legal-doc .legal-note { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 0.85rem; padding: 1rem 1.15rem; }
 </style>
 
-<main class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-    <article class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-10 legal-doc">
-        <p class="text-xs font-semibold tracking-widest text-emerald-600 uppercase" style="margin-bottom:0.25rem;">IQRA Society &mdash; iqrasociety.id</p>
+<main id="main-content" class="w-full min-w-0 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-grow">
+    <article class="min-w-0 bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-10 legal-doc">
+        <p class="text-xs font-semibold tracking-widest text-emerald-700 uppercase" style="margin-bottom:0.25rem;">IQRA Society &mdash; iqrasociety.id</p>
         <h1 class="text-3xl md:text-4xl font-bold text-gray-900 mb-3">Legalitas &amp; Status Nirlaba</h1>
         <p class="text-sm text-gray-500" style="margin-bottom:1.5rem;">
             Halaman ini memuat identitas hukum, kedudukan, susunan pengurus, dan status nirlaba IQRA Society.<br>
@@ -79,6 +86,7 @@ require_once __DIR__ . '/../includes/header.php';
         <p>IQRA Society adalah nama komunitas dan program sosial-edukasi yang dijalankan secara resmi oleh <strong>Yayasan Granada Madani Peduli</strong>. Yayasan ini berbadan hukum sebagai yayasan berdasarkan pengesahan Kementerian Hukum Republik Indonesia, dan seluruh kegiatan IQRA Society dilaksanakan dalam kerangka tujuan yayasan tersebut. IQRA Society bukan sekolah formal, bukan perguruan tinggi, dan bukan lembaga layanan kesehatan; kegiatannya berfokus pada pendidikan nonformal, literasi keislaman, pembinaan masyarakat, serta dakwah berbasis ilmu.</p>
 
         <h2>Identitas Hukum</h2>
+        <div class="table-scroll overflow-x-auto rounded-xl border border-gray-200 my-4">
         <table>
             <tr><th>Nama badan hukum</th><td>Yayasan Granada Madani Peduli</td></tr>
             <tr><th>Bentuk badan hukum</th><td>Yayasan (badan hukum nirlaba)</td></tr>
@@ -91,6 +99,7 @@ require_once __DIR__ . '/../includes/header.php';
             <tr><th>Email resmi</th><td><a href="mailto:support@iqrasociety.id" class="text-emerald-700 hover:underline">support@iqrasociety.id</a></td></tr>
             <tr><th>WhatsApp resmi</th><td><a href="https://wa.me/6289646961458" class="text-emerald-700 hover:underline">+62 896-4696-1458</a></td></tr>
         </table>
+        </div>
 
         <h2>Status Nirlaba dan Tujuan Publik</h2>
         <p>Yayasan Granada Madani Peduli didirikan untuk tujuan sosial, keagamaan, dan pendidikan yang bermanfaat bagi masyarakat umum. Yayasan tidak berorientasi pada pembagian keuntungan kepada pendiri atau pengurus. Sisa hasil kegiatan, bila ada, tidak dibagikan sebagai laba, melainkan digunakan kembali untuk membiayai program, operasional, dan pengembangan layanan.</p>
@@ -101,12 +110,14 @@ require_once __DIR__ . '/../includes/header.php';
 
         <h2>Susunan Organ Yayasan</h2>
         <p>Berdasarkan Lampiran Keputusan Menteri Hukum Republik Indonesia Nomor AHU-0004921.AH.01.04.Tahun 2025, susunan organ Yayasan Granada Madani Peduli adalah sebagai berikut.</p>
+        <div class="table-scroll overflow-x-auto rounded-xl border border-gray-200 my-4">
         <table>
             <tr><th>Organ</th><td><strong>Nama</strong> &mdash; Jabatan</td></tr>
             <tr><th>Pembina</th><td>Usfatimah &mdash; Ketua</td></tr>
             <tr><th>Pengurus</th><td>Muhammad Zia Albana &mdash; Ketua<br>Izzuddin Al Qosam &mdash; Sekretaris<br>Yani Sutriyani, S.Pd. &mdash; Bendahara Umum<br>Nani Muniroh &mdash; Bendahara</td></tr>
             <tr><th>Pengawas</th><td>Imam Choirudin &mdash; Ketua</td></tr>
         </table>
+        </div>
 
         <h2>Program dan Kegiatan yang Dijalankan</h2>
         <p>IQRA Society menyelenggarakan program yang bertumpu pada tiga fungsi: mencetak kader ilmu, menebarkan manfaat ke masyarakat, dan menjamin keberlangsungan kegiatan. Program yang berjalan antara lain:</p>
