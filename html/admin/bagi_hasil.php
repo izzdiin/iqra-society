@@ -57,26 +57,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (function_exists('log_activity')) log_activity('REJECT', 'bagi_hasil', "Tolak penarikan #$wid Rp " . number_format($w['amount'], 0, ',', '.') . " ($note)");
                 $success = 'Penarikan ditolak.';
             } elseif ($decision === 'approve') {
-                // Konsumsi earning available tertua (FIFO) sejumlah amount (split bila perlu)
+                // Konsumsi earning available tertua (FIFO) sejumlah amount (split bila perlu) secara atomik
                 $need = (float)$w['amount'];
-                $st = $conn->prepare("SELECT * FROM seller_earnings WHERE teacher_id = ? AND status = 'available' ORDER BY available_at ASC, id ASC");
-                $st->bind_param("i", $w['teacher_id']);
-                $st->execute();
-                $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
-                $st->close();
-                $avail = array_sum(array_column($rows, 'net'));
-                if ($avail < $need - 0.01) {
-                    $error = 'Saldo tersedia pengajar tidak mencukupi (tersedia ' . earn_rupiah($avail) . ').';
-                } else {
-                    $conn->begin_transaction();
-                    try {
+                $conn->begin_transaction();
+                try {
+                    $st = $conn->prepare("SELECT * FROM seller_earnings WHERE teacher_id = ? AND status = 'available' ORDER BY available_at ASC, id ASC FOR UPDATE");
+                    $st->bind_param("i", $w['teacher_id']);
+                    $st->execute();
+                    $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+                    $st->close();
+
+                    $avail = array_sum(array_column($rows, 'net'));
+                    if ($avail < $need - 0.01) {
+                        $conn->rollback();
+                        $error = 'Saldo tersedia pengajar tidak mencukupi (tersedia ' . earn_rupiah($avail) . ').';
+                    } else {
                         $remain = $need;
                         foreach ($rows as $r) {
                             if ($remain <= 0.01) break;
                             $rid = (int)$r['id'];
                             $rnet = (float)$r['net'];
                             if ($rnet <= $remain + 0.01) {
-                                $conn->query("UPDATE seller_earnings SET status = 'withdrawn' WHERE id = $rid");
+                                $st_up = $conn->prepare("UPDATE seller_earnings SET status = 'withdrawn' WHERE id = ?");
+                                $st_up->bind_param("i", $rid);
+                                $st_up->execute();
+                                $st_up->close();
                                 $remain -= $rnet;
                             } else {
                                 // Split: sebagian withdrawn, sisa tetap available (gross proporsional)
@@ -86,22 +91,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 $div = $pct >= 100 ? 1 : (100 - $pct) / 100;
                                 $gross_take = round($take / $div, 2);
                                 $gross_rest = round($rest / $div, 2);
-                                $conn->query("UPDATE seller_earnings SET net = $take, gross = $gross_take, status = 'withdrawn' WHERE id = $rid");
-                                $esc_name = $conn->real_escape_string($r['item_name']);
-                                $conn->query("INSERT INTO seller_earnings (teacher_id, transaction_id, item_type, item_id, item_name, gross, commission_pct, net, status, created_at, available_at) VALUES ({$r['teacher_id']}, {$r['transaction_id']}, '{$r['item_type']}', {$r['item_id']}, '$esc_name', $gross_rest, {$r['commission_pct']}, $rest, 'available', '{$r['created_at']}', '{$r['available_at']}')");
+
+                                $st_up = $conn->prepare("UPDATE seller_earnings SET net = ?, gross = ?, status = 'withdrawn' WHERE id = ?");
+                                $st_up->bind_param("ddi", $take, $gross_take, $rid);
+                                $st_up->execute();
+                                $st_up->close();
+
+                                $st_ins = $conn->prepare("INSERT INTO seller_earnings (teacher_id, transaction_id, item_type, item_id, item_name, gross, commission_pct, net, status, created_at, available_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'available', ?, ?)");
+                                $tid_int = (int)$r['teacher_id'];
+                                $trx_int = (int)$r['transaction_id'];
+                                $item_id_int = (int)$r['item_id'];
+                                $st_ins->bind_param("iisissddss", $tid_int, $trx_int, $r['item_type'], $item_id_int, $r['item_name'], $gross_rest, $pct, $rest, $r['created_at'], $r['available_at']);
+                                $st_ins->execute();
+                                $st_ins->close();
                                 $remain = 0;
                             }
                         }
                         $st = $conn->prepare("UPDATE withdrawals SET status = 'approved', admin_note = ?, processed_at = NOW() WHERE id = ?");
                         $st->bind_param("si", $note, $wid);
-                        $st->execute(); $st->close();
+                        $st->execute();
+                        $st->close();
                         $conn->commit();
                         if (function_exists('log_activity')) log_activity('APPROVE', 'bagi_hasil', "Setujui penarikan #$wid Rp " . number_format($need, 0, ',', '.'));
                         $success = 'Penarikan disetujui. Tandai "Sudah Dibayar" setelah transfer.';
-                    } catch (Exception $e) {
-                        $conn->rollback();
-                        $error = 'Gagal memproses: ' . $e->getMessage();
                     }
+                } catch (mysqli_sql_exception $e) {
+                    $conn->rollback();
+                    if ((int)$e->getCode() === 1062) {
+                        $error = 'Split saldo parsial gagal karena constraint UNIQUE pada seller_earnings.transaction_id. Jalankan migrasi indeks dari checklist PR 2 bersama Izzdiin.';
+                    } else {
+                        $error = 'Gagal memproses persetujuan penarikan.';
+                        error_log('[bagi_hasil] SQL error: ' . $e->getMessage());
+                    }
+                } catch (Throwable $e) {
+                    $conn->rollback();
+                    $error = 'Gagal memproses: ' . $e->getMessage();
                 }
             } elseif ($decision === 'paid') {
                 $st = $conn->prepare("UPDATE withdrawals SET status = 'paid', processed_at = NOW() WHERE id = ?");
@@ -142,9 +166,20 @@ $stats = $conn->query("SELECT
     (SELECT COUNT(*) FROM withdrawals WHERE status = 'requested') AS wd_requested
 ")->fetch_assoc();
 
-$f_status = $_GET['f_status'] ?? '';
-$where = $f_status !== '' ? "WHERE e.status = '" . $conn->real_escape_string($f_status) . "'" : '';
-$earnings = $conn->query("SELECT e.*, u.fullname AS teacher_name FROM seller_earnings e LEFT JOIN users u ON u.id = e.teacher_id $where ORDER BY e.id DESC LIMIT 100")->fetch_all(MYSQLI_ASSOC);
+$f_status = (string)($_GET['f_status'] ?? '');
+$allowed_statuses = ['pending', 'available', 'withdrawn', 'void'];
+if (!in_array($f_status, $allowed_statuses, true)) {
+    $f_status = '';
+}
+if ($f_status !== '') {
+    $st_e = $conn->prepare("SELECT e.*, u.fullname AS teacher_name FROM seller_earnings e LEFT JOIN users u ON u.id = e.teacher_id WHERE e.status = ? ORDER BY e.id DESC LIMIT 100");
+    $st_e->bind_param("s", $f_status);
+    $st_e->execute();
+    $earnings = $st_e->get_result()->fetch_all(MYSQLI_ASSOC);
+    $st_e->close();
+} else {
+    $earnings = $conn->query("SELECT e.*, u.fullname AS teacher_name FROM seller_earnings e LEFT JOIN users u ON u.id = e.teacher_id ORDER BY e.id DESC LIMIT 100")->fetch_all(MYSQLI_ASSOC);
+}
 
 $withdrawals = $conn->query("SELECT w.*, u.fullname AS teacher_name FROM withdrawals w LEFT JOIN users u ON u.id = w.teacher_id ORDER BY w.id DESC LIMIT 100")->fetch_all(MYSQLI_ASSOC);
 
