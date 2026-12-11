@@ -77,13 +77,7 @@ require_once __DIR__ . '/../includes/payment_integrity.php';
 try {
     $handled = iqra_apply_purchase($conn, 'tripay', $merchant_ref, $new_status, iqra_tripay_order_amount($data), $reference);
     if (!$handled) {
-        // Donation routing requires explicit gateway binding and fee verification.
-        // Preserve legacy donation handler until its schema and gateway contract are verified.
-        $stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ? AND transaction_status NOT IN ('settlement', 'capture') AND payment_type = 'tripay'");
-        
-        $stmt->bind_param('ss', $donasi_status, $merchant_ref);
-        $stmt->execute();
-        $stmt->close();
+        iqra_apply_donation($conn, 'tripay', $merchant_ref, $donasi_status, iqra_tripay_order_amount($data));
     }
 } catch (DomainException $e) {
     http_response_code(409);
