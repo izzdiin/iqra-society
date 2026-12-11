@@ -51,3 +51,13 @@ function iqra_apply_purchase(mysqli $conn, string $gateway, string $ref, string 
         throw $e;
     }
 }
+
+function iqra_tripay_order_amount(array $data): string {
+    // TriPay closed payment: total_amount includes customer fee.
+    // Fail closed if fee metadata is absent; confirm with sandbox fixtures before release.
+    $total = iqra_payment_minor($data['total_amount'] ?? null);
+    $fee = iqra_payment_minor($data['fee_customer'] ?? null);
+    $net = (int)$total - (int)$fee;
+    if ($net <= 0) throw new DomainException('Invalid Tripay amount');
+    return intdiv($net, 100) . '.' . str_pad((string)($net % 100), 2, '0', STR_PAD_LEFT);
+}
