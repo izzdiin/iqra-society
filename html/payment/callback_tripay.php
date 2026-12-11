@@ -10,7 +10,7 @@
 require_once __DIR__ . '/../includes/auth_middleware.php';
 
 function cb_log($msg) {
-    file_put_contents(__DIR__ . '/callback.log', date('Y-m-d H:i:s') . " [TRIPAY] $msg\n", FILE_APPEND);
+    error_log('[payment_callback] ' . str_replace(["\r", "\n"], ' ', $msg));
 }
 
 $raw = file_get_contents('php://input');
@@ -32,7 +32,7 @@ $private_key = $keys['tripay_private_key'] ?? '';
 
 // Verifikasi signature
 $expected = hash_hmac('sha256', $raw, $private_key);
-if (!hash_equals($expected, $callback_sig)) {
+if ($private_key === '' || !hash_equals($expected, $callback_sig)) {
     cb_log("Signature INVALID");
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'Invalid signature']);
@@ -44,6 +44,11 @@ $status = strtoupper($data['status'] ?? '');
 $reference = $data['reference'] ?? '';
 
 cb_log("Callback: $merchant_ref | status: $status | event: $callback_event");
+
+if ($callback_event !== 'payment_status' || !in_array($status, ['UNPAID', 'PAID', 'EXPIRED', 'FAILED'], true)) {
+    http_response_code(422);
+    exit(json_encode(['success' => false, 'message' => 'Unsupported event or status']));
+}
 
 // Mapping status Tripay -> internal
 // Tripay: UNPAID, PAID, EXPIRED, FAILED, REFUND
@@ -69,14 +74,14 @@ $donasi_map = [
 $donasi_status = $donasi_map[$status] ?? 'pending';
 
 // Update transactions (buku/kelas)
-$stmt = $conn->prepare("UPDATE transactions SET payment_status = ?, updated_at = NOW() WHERE merchant_ref = ? AND payment_gateway = 'tripay'");
+$stmt = $conn->prepare("UPDATE transactions SET payment_status = ?, updated_at = NOW() WHERE merchant_ref = ? AND payment_gateway = 'tripay' AND payment_status <> 'PAID'");
 $stmt->bind_param("ss", $new_status, $merchant_ref);
 $stmt->execute();
 $affected1 = $stmt->affected_rows;
 $stmt->close();
 
 // Update donasi_transactions (pakai reference atau merchant_ref)
-$stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ?");
+$stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ? AND transaction_status NOT IN ('settlement', 'capture')");
 $stmt->bind_param("ss", $donasi_status, $merchant_ref);
 $stmt->execute();
 $affected2 = $stmt->affected_rows;
