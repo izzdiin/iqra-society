@@ -137,6 +137,7 @@ $amount = (float)$trx['amount'];
 <script>
 const MERCHANT_REF = '<?= htmlspecialchars($merchant_ref) ?>';
 const AMOUNT = <?= $amount ?>;
+const IQRA_CSRF_TOKEN = <?= json_encode(generate_csrf_token(), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 
 async function pilihMetode(code, name, fee) {
     if (!confirm('Bayar dengan ' + name + '?')) return;
@@ -150,7 +151,10 @@ async function pilihMetode(code, name, fee) {
         const res = await fetch('/payment/proses_tripay.php', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': IQRA_CSRF_TOKEN
+            },
             body: JSON.stringify({merchant_ref: MERCHANT_REF, method: code})
         });
         const data = await res.json();

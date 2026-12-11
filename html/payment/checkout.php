@@ -9,13 +9,26 @@ require_once __DIR__ . '/../includes/auth_middleware.php';
 
 header('Content-Type: application/json');
 
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Metode request tidak diizinkan.']);
+    exit;
+}
+
 // Hanya user login
 if (!isset($_SESSION['user_id'])) {
+    http_response_code(401);
     echo json_encode(['success' => false, 'message' => 'Silakan login terlebih dahulu.']);
     exit;
 }
 
 $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
+$csrf = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($input['csrf_token'] ?? '');
+if (!verify_csrf_token(is_string($csrf) ? $csrf : '')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Token keamanan tidak valid. Muat ulang halaman.']);
+    exit;
+}
 $item_type = sanitize($input['item_type'] ?? '');
 $item_id = (int)($input['item_id'] ?? 0);
 
@@ -94,7 +107,10 @@ if ($gateway === 'midtrans') {
     }
 } else {
     // Tripay - simpan transaksi, user pilih metode di halaman IQRA
-    $signature = hash_hmac('sha256', $merchant_ref, 'iqra');
+    $hmac_secret = ($keys['tripay_private_key'] ?? '') !== ''
+        ? $keys['tripay_private_key']
+        : hash('sha256', (defined('DB_PASSWORD') ? DB_PASSWORD : '') . '|iqra-tripay-sig');
+    $signature = hash_hmac('sha256', $merchant_ref . '|' . $user_id . '|' . (int)$amount, $hmac_secret);
     $stmt = $conn->prepare("INSERT INTO transactions (user_id, item_type, item_id, item_name, payment_gateway, merchant_ref, amount, payment_status, signature) VALUES (?, ?, ?, ?, 'tripay', ?, ?, 'UNPAID', ?)");
     if (!$stmt) {
         echo json_encode(['success' => false, 'message' => 'DB prepare gagal: ' . $conn->error]);
