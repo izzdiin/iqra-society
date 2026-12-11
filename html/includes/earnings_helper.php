@@ -34,12 +34,12 @@ if (!function_exists('earn_record')) {
     function earn_record($conn, $merchant_ref) {
         // Ambil transaksi
         $st = $conn->prepare("SELECT id, user_id, item_type, item_id, item_name, amount FROM transactions WHERE merchant_ref = ? AND payment_status = 'PAID' LIMIT 1");
-        if (!$st) return 0;
+        if (!$st) throw new RuntimeException('Earning query failed');
         $st->bind_param("s", $merchant_ref);
         $st->execute();
         $t = $st->get_result()->fetch_assoc();
         $st->close();
-        if (!$t || empty($t['item_type']) || empty($t['item_id'])) return 0;
+        if (!$t || empty($t['item_type']) || empty($t['item_id'])) throw new RuntimeException('Missing earning source');
 
         // Sudah tercatat?
         $st = $conn->prepare("SELECT id FROM seller_earnings WHERE transaction_id = ? LIMIT 1");
@@ -66,7 +66,7 @@ if (!function_exists('earn_record')) {
             $st->close();
             $teacher_id = (int)($r['user_id'] ?? 0);
         }
-        if ($teacher_id <= 0) return 0;
+        if ($teacher_id <= 0) throw new RuntimeException('Missing content owner');
 
         // Pemilik admin -> bagi hasil hanya bila toggle admin_earn_enabled = 1
         $st = $conn->prepare("SELECT role FROM users WHERE id = ? LIMIT 1");
@@ -74,7 +74,8 @@ if (!function_exists('earn_record')) {
         $st->execute();
         $r = $st->get_result()->fetch_assoc();
         $st->close();
-        $is_owner_admin = in_array($r['role'] ?? '', ['super_administrator', 'administrator'], true);
+        if (!$r) throw new RuntimeException('Missing owner account');
+        $is_owner_admin = in_array($r['role'] ?? '', ['super_administrator', 'administrator', 'super_admin', 'admin'], true);
         if ($is_owner_admin && earn_setting($conn, 'admin_earn_enabled', '0') !== '1') return 0;
 
         $pct = (float)earn_setting($conn, 'commission_pct', '20');
@@ -84,9 +85,10 @@ if (!function_exists('earn_record')) {
 
         $st = $conn->prepare("INSERT INTO seller_earnings (teacher_id, transaction_id, item_type, item_id, item_name, gross, commission_pct, net, status, available_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', DATE_ADD(NOW(), INTERVAL 7 DAY))");
         if (!$st) return 0;
-        $st->bind_param("iiissddd", $teacher_id, $t['id'], $t['item_type'], $t['item_id'], $t['item_name'], $gross, $pct, $net);
+        $st->bind_param("iisisddd", $teacher_id, $t['id'], $t['item_type'], $t['item_id'], $t['item_name'], $gross, $pct, $net);
         $ok = $st->execute();
-        $eid = $ok ? $st->insert_id : 0;
+        if (!$ok) throw new RuntimeException('Earning insert failed');
+        $eid = $st->insert_id;
         $st->close();
         return $eid;
     }
