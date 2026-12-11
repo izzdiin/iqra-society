@@ -842,13 +842,17 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 <script>
+const IQRA_CSRF_TOKEN = <?= json_encode(generate_csrf_token(), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 async function beliItem(type, id) {
     if (!confirm('Lanjutkan ke pembayaran?')) return;
     try {
         const res = await fetch('/payment/checkout.php', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': IQRA_CSRF_TOKEN
+            },
             body: JSON.stringify({item_type: type, item_id: id})
         });
         const data = await res.json();

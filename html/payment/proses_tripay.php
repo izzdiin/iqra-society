@@ -7,12 +7,25 @@
 require_once __DIR__ . '/../includes/auth_middleware.php';
 header('Content-Type: application/json');
 
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Metode tidak diizinkan.']);
+    exit;
+}
+
 if (!isset($_SESSION['user_id'])) {
+    http_response_code(401);
     echo json_encode(['success' => false, 'message' => 'Silakan login.']);
     exit;
 }
 
 $input = json_decode(file_get_contents('php://input'), true) ?? [];
+$csrf = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($input['csrf_token'] ?? '');
+if (!verify_csrf_token(is_string($csrf) ? $csrf : '')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Token keamanan tidak valid. Muat ulang halaman.']);
+    exit;
+}
 $merchant_ref = sanitize($input['merchant_ref'] ?? '');
 $method = sanitize($input['method'] ?? '');
 
