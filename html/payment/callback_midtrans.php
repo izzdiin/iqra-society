@@ -10,7 +10,7 @@ require_once __DIR__ . '/../includes/auth_middleware.php';
 
 // Log untuk debugging
 function cb_log($msg) {
-    file_put_contents(__DIR__ . '/callback.log', date('Y-m-d H:i:s') . " [MIDTRANS] $msg\n", FILE_APPEND);
+    error_log('[payment_callback] ' . str_replace(["\r", "\n"], ' ', $msg));
 }
 
 $raw = file_get_contents('php://input');
@@ -39,7 +39,7 @@ $server_key = $keys['midtrans_server_key'] ?? '';
 
 // Verifikasi signature
 $expected = hash('sha512', $order_id . $status_code . $gross_amount . $server_key);
-if ($signature_key !== $expected) {
+if ($server_key === '' || !is_string($signature_key) || !hash_equals($expected, $signature_key)) {
     cb_log("Signature INVALID untuk $order_id");
     http_response_code(403);
     echo "Invalid signature";
@@ -47,9 +47,13 @@ if ($signature_key !== $expected) {
 }
 
 // Tentukan status baru
-$new_status = 'UNPAID';
+$new_status = null;
 if ($transaction_status === 'capture') {
-    $new_status = ($fraud_status === 'challenge') ? 'CHALLENGE' : 'PAID';
+    if ($fraud_status !== 'accept') {
+        http_response_code(200);
+        exit('Review required');
+    }
+    $new_status = 'PAID';
 } elseif ($transaction_status === 'settlement') {
     $new_status = 'PAID';
 } elseif ($transaction_status === 'pending') {
@@ -58,16 +62,18 @@ if ($transaction_status === 'capture') {
     $new_status = 'FAILED';
 }
 
+if ($new_status === null) { http_response_code(422); exit('Unsupported status'); }
+
 // Update transactions (buku/kelas)
-$stmt = $conn->prepare("UPDATE transactions SET payment_status = ?, updated_at = NOW() WHERE merchant_ref = ? AND payment_gateway = 'midtrans'");
+$stmt = $conn->prepare("UPDATE transactions SET payment_status = ?, updated_at = NOW() WHERE merchant_ref = ? AND payment_gateway = 'midtrans' AND payment_status <> 'PAID'");
 $stmt->bind_param("ss", $new_status, $order_id);
 $stmt->execute();
 $affected1 = $stmt->affected_rows;
 $stmt->close();
 
 // Update donasi_transactions
-$stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ?");
-$donasi_status = strtolower($new_status) === 'paid' ? 'settlement' : strtolower($new_status);
+$stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ? AND transaction_status NOT IN ('settlement', 'capture')");
+$donasi_status = ['PAID' => 'settlement', 'UNPAID' => 'pending', 'FAILED' => 'failure'][$new_status];
 $stmt->bind_param("ss", $donasi_status, $order_id);
 $stmt->execute();
 $affected2 = $stmt->affected_rows;
