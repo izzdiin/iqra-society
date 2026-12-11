@@ -1,6 +1,6 @@
 <?php
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 error_reporting(E_ALL);
 
 require_once __DIR__ . '/includes/auth_middleware.php';
@@ -80,7 +80,7 @@ function send_wa_reset(string $phone, string $caption, &$error_msg = ''): bool {
         CURLOPT_ENCODING       => '',
         CURLOPT_MAXREDIRS      => 10,
         CURLOPT_TIMEOUT        => 30,
-        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
         CURLOPT_CUSTOMREQUEST  => 'POST',
         CURLOPT_POSTFIELDS     => $postData,
@@ -111,77 +111,60 @@ function send_wa_reset(string $phone, string $caption, &$error_msg = ''): bool {
     }
 }
 
+// Never change a password during a recovery request.
+header('Cache-Control: no-store, private');
+header('Referrer-Policy: no-referrer');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
-        $error = "Token keamanan CSRF tidak valid.";
-    } else {
-        $identity = sanitize($_POST['identity'] ?? '');
-        $method   = $_POST['method'] ?? 'email';
-
-        if (empty($identity)) {
-            $error = "Silakan masukkan Email atau Nomor HP Anda.";
-        } else {
-            if ($method === 'email') {
-                $stmt = $conn->prepare("SELECT id, fullname, email, no_hp FROM users WHERE email = ? LIMIT 1");
-                $stmt->bind_param("s", $identity);
-            } else {
-                $no_hp = preg_replace('/[^0-9]/', '', $identity);
-                if (str_starts_with($no_hp, '0')) {
-                    $no_hp = '62' . substr($no_hp, 1);
-                }
-                $stmt = $conn->prepare("SELECT id, fullname, email, no_hp FROM users WHERE no_hp = ? LIMIT 1");
-                $stmt->bind_param("s", $no_hp);
-            }
-
-            $stmt->execute();
-            $result = $stmt->get_result();
-
-            if ($user = $result->fetch_assoc()) {
-                // Generate Password Baru (8 Karakter)
-                $new_plain_password = substr(bin2hex(random_bytes(4)), 0, 8);
-                $hashed_password = password_hash($new_plain_password, PASSWORD_BCRYPT);
-
-                // Update Password di Database
-                $update_stmt = $conn->prepare("UPDATE users SET password = ? WHERE id = ?");
-                $update_stmt->bind_param("si", $hashed_password, $user['id']);
-
-                if ($update_stmt->execute()) {
-                    if ($method === 'email') {
-                        $subject = "Reset Password - Iqra' Society";
-                        $body  = "Halo <b>" . htmlspecialchars($user['fullname']) . "</b>,<br><br>";
-                        $body .= "Permintaan reset password Anda berhasil.<br>";
-                        $body .= "Password Baru Anda: <b>" . $new_plain_password . "</b><br><br>";
-                        $body .= "Silakan masuk dan segera ubah kata sandi Anda di profil.<br><br>Salam,<br>Iqra' Society";
-
-                        $smtp_error = '';
-                        if (send_reset_email($user['email'], $subject, $body, $smtp_error)) {
-                            $success = "Permintaan reset password berhasil, silakan cek Inbox atau Spam Kamu.";
-                        } else {
-                            $error = "Gagal mengirim email reset password. <br><small class='font-mono text-[10px]'>Detail SMTP: " . htmlspecialchars($smtp_error) . "</small>";
-                        }
-                    } else {
-                        // OPSI WHATSAPP VIA API GATEWAY
-                        $caption  = "Halo *" . $user['fullname'] . "*,\n\n";
-                        $caption .= "Permintaan reset password Anda di *Iqra' Society* berhasil.\n\n";
-                        $caption .= "Password Baru Anda: *" . $new_plain_password . "*\n\n";
-                        $caption .= "Silakan login kembali dan ubah kata sandi Anda di menu profil.";
-
-                        $wa_error = '';
-                        if (send_wa_reset($user['no_hp'], $caption, $wa_error)) {
-                            $success = "Permintaan reset password berhasil, silakan cek WhatsApp Kamu.";
-                        } else {
-                            $error = "Gagal mengirim pesan WhatsApp. <br><small class='font-mono text-[10px]'>Detail API WA: " . htmlspecialchars($wa_error) . "</small>";
-                        }
-                    }
-                } else {
-                    $error = "Gagal memperbarui password di database.";
-                }
-                $update_stmt->close();
-            } else {
-                $error = "Data pengguna tidak ditemukan.";
-            }
-            $stmt->close();
+    $success = 'Jika akun terdaftar, tautan pemulihan akan dikirim melalui metode yang dipilih.';
+    try {
+        if (!is_string($_POST['csrf_token'] ?? null) || !verify_csrf_token($_POST['csrf_token'])) {
+            throw new RuntimeException('Invalid request');
         }
+        $method = $_POST['method'] ?? '';
+        $identity = is_string($_POST['identity'] ?? null) ? trim($_POST['identity']) : '';
+        if (!in_array($method, ['email', 'whatsapp'], true) || strlen($identity) > 254 || $identity === '') {
+            throw new RuntimeException('Invalid request');
+        }
+        if ($method === 'whatsapp') {
+            $identity = preg_replace('/[^0-9]/', '', $identity);
+            if (str_starts_with($identity, '0')) $identity = '62' . substr($identity, 1);
+        } else {
+            $identity = strtolower($identity);
+        }
+        require_once __DIR__ . '/includes/password_reset_helper.php';
+        if (iqra_reset_allow($conn, 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? ''), 20)
+            && iqra_reset_allow($conn, 'identity:' . $method . ':' . $identity, 3)) {
+            $sql = $method === 'email'
+                ? 'SELECT id, email, no_hp, password FROM users WHERE email = ? LIMIT 2'
+                : 'SELECT id, email, no_hp, password FROM users WHERE no_hp = ? LIMIT 2';
+            $stmt = $conn->prepare($sql);
+            $stmt->bind_param('s', $identity);
+            $stmt->execute();
+            $users = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+            $stmt->close();
+            if (count($users) === 1) {
+                $user = $users[0];
+                $token = bin2hex(random_bytes(32));
+                $hash = hash('sha256', $token);
+                $snapshot = hash('sha256', $user['password']);
+                $stmt = $conn->prepare('INSERT INTO password_reset_tokens (token_hash, user_id, password_snapshot, expires_at) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))');
+                $stmt->bind_param('sis', $hash, $user['id'], $snapshot);
+                $stmt->execute();
+                $stmt->close();
+                $url = 'https://iqrasociety.id/reset-password.php?token=' . $token;
+                $sent = $method === 'email'
+                    ? send_reset_email($user['email'], 'Pemulihan kata sandi IQRA', 'Buka tautan berikut dalam 15 menit: <a href="' . $url . '">' . $url . '</a>. Abaikan jika bukan Anda.')
+                    : send_wa_reset($user['no_hp'], 'Buka tautan pemulihan dalam 15 menit: ' . $url . '. Abaikan jika bukan Anda.');
+                if (!$sent) {
+                    $stmt = $conn->prepare('DELETE FROM password_reset_tokens WHERE token_hash = ?');
+                    $stmt->bind_param('s', $hash);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[password_reset] request failed: ' . get_class($e));
     }
 }
 ?>
@@ -231,7 +214,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <input type="hidden" name="csrf_token" value="<?= generate_csrf_token() ?>">
 
             <div>
-                <label class="block text-xs font-bold text-gray-700 mb-2">Kirim Password Baru Via:</label>
+                <label class="block text-xs font-bold text-gray-700 mb-2">Kirim Tautan Pemulihan Via:</label>
                 <div class="grid grid-cols-2 gap-2">
                     <label class="cursor-pointer">
                         <input type="radio" name="method" value="email" x-model="method" class="peer hidden">
