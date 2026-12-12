@@ -156,7 +156,11 @@ if ($http === 200 && ($data['success'] ?? false) && is_string($data['data']['ref
         'reference' => $d['reference'] ?? '',
     ]]);
 } else {
-    iqra_finish_gateway_attempt($conn, $merchant_ref, 'uncertain', null);
+    try {
+        iqra_finish_gateway_attempt($conn, $merchant_ref, 'uncertain', null);
+    } catch (Throwable $e) {
+        error_log('[proses_tripay] finish gateway attempt failed: ' . get_class($e));
+    }
     http_response_code(503);
     echo json_encode(['success'=>false,'message'=>'Hasil pembuatan transaksi belum pasti. Hubungi administrator.']);
 }

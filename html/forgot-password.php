@@ -151,7 +151,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->bind_param('sis', $hash, $user['id'], $snapshot);
                 $stmt->execute();
                 $stmt->close();
-                $url = 'https://iqrasociety.id/reset-password.php?token=' . $token;
+                // Base URL dari konfigurasi server, bukan header Host dari client.
+                $base_url = defined('APP_BASE_URL') ? rtrim(APP_BASE_URL, '/') : 'https://iqrasociety.id';
+                $url = $base_url . '/reset-password.php?token=' . $token;
                 $sent = $method === 'email'
                     ? send_reset_email($user['email'], 'Pemulihan kata sandi IQRA', 'Buka tautan berikut dalam 15 menit: <a href="' . $url . '">' . $url . '</a>. Abaikan jika bukan Anda.')
                     : send_wa_reset($user['no_hp'], 'Buka tautan pemulihan dalam 15 menit: ' . $url . '. Abaikan jika bukan Anda.');

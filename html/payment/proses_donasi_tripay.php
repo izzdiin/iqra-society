@@ -54,13 +54,23 @@ $data = json_decode($resp, true);
 
 if ($http === 200 && ($data['success'] ?? false) && is_string($data['data']['reference'] ?? null) && $data['data']['reference'] !== '') {
     $d = $data['data'];
-    iqra_finish_gateway_attempt($conn, $order_id, 'created', $d['reference']);
+    try {
+        iqra_finish_gateway_attempt($conn, $order_id, 'created', $d['reference']);
+    } catch (Throwable $e) {
+        error_log('[proses_donasi_tripay] finish gateway attempt failed: ' . get_class($e));
+        http_response_code(503);
+        exit(json_encode(['success'=>false,'message'=>'Transaksi memerlukan rekonsiliasi.']));
+    }
     echo json_encode(['success' => true, 'data' => [
         'pay_code' => $d['pay_code'] ?? '', 'qr_url' => $d['qr_url'] ?? '',
         'reference' => $d['reference'] ?? ''
     ]]);
 } else {
-    iqra_finish_gateway_attempt($conn, $order_id, 'uncertain', null);
+    try {
+        iqra_finish_gateway_attempt($conn, $order_id, 'uncertain', null);
+    } catch (Throwable $e) {
+        error_log('[proses_donasi_tripay] finish gateway attempt failed: ' . get_class($e));
+    }
     http_response_code(503);
     echo json_encode(['success'=>false,'message'=>'Transaksi memerlukan rekonsiliasi.']);
 }

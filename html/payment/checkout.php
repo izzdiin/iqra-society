@@ -127,9 +127,13 @@ if ($gateway === 'midtrans') {
         }
         echo json_encode(['success' => true, 'gateway' => 'midtrans', 'snap_token' => $data['token'], 'merchant_ref' => $merchant_ref]);
     } else {
-        iqra_finish_gateway_attempt($conn,$merchant_ref,'uncertain',null);
-        $msg = 'Transaksi memerlukan rekonsiliasi.';
-        echo json_encode(['success' => false, 'message' => $msg]);
+        try {
+            iqra_finish_gateway_attempt($conn,$merchant_ref,'uncertain',null);
+        } catch (Throwable $e) {
+            error_log('[checkout] finish gateway attempt failed: ' . get_class($e));
+        }
+        http_response_code(503);
+        echo json_encode(['success' => false, 'message' => 'Transaksi memerlukan rekonsiliasi.']);
     }
 } else {
     // Tripay - simpan transaksi, user pilih metode di halaman IQRA
