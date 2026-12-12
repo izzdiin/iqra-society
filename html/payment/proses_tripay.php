@@ -47,6 +47,10 @@ if (!$trx) {
     exit;
 }
 
+if ($trx['payment_status'] !== 'UNPAID') {
+    http_response_code(409);
+    exit(json_encode(['success'=>false,'message'=>'Transaksi tidak lagi menunggu pembayaran.']));
+}
 // Jika sudah ada reference (sudah dibuat sebelumnya), ambil detailnya
 if (!empty($trx['reference_id'])) {
     // Ambil kredensial untuk cek detail
@@ -75,6 +79,10 @@ if (!empty($trx['reference_id'])) {
     }
 }
 
+if (!empty($trx['reference_id'])) {
+    http_response_code(503);
+    exit(json_encode(['success'=>false,'message'=>'Detail transaksi belum tersedia. Coba lagi nanti.']));
+}
 // Buat transaksi baru di Tripay
 $keys = [];
 $kq = $conn->query("SELECT key_name, key_value FROM gateway_settings WHERE key_name IN ('tripay_merchant_code','tripay_api_key','tripay_private_key')");
@@ -85,6 +93,10 @@ $tApiKey = $keys['tripay_api_key'] ?? '';
 $tPrivate = $keys['tripay_private_key'] ?? '';
 $amount = (int)$trx['amount'];
 
+if ($tMerchant === '' || $tApiKey === '' || $tPrivate === '') {
+    http_response_code(503);
+    exit(json_encode(['success'=>false,'message'=>'Gateway belum tersedia.']));
+}
 $signature = hash_hmac('sha256', $tMerchant . $merchant_ref . $amount, $tPrivate);
 $is_prod = (strpos($tApiKey, 'DEV-') !== 0);
 $url = $is_prod ? 'https://tripay.co.id/api/transaction/create' : 'https://tripay.co.id/api-sandbox/transaction/create';
@@ -100,18 +112,40 @@ $payload = json_encode([
     'signature' => $signature,
 ]);
 
+require_once __DIR__ . '/../includes/gateway_attempt_helper.php';
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+try {
+    if (!iqra_claim_gateway_attempt($conn, $merchant_ref, 'tripay', 'purchase')) {
+        http_response_code(409);
+        exit(json_encode(['success'=>false,'message'=>'Transaksi sedang diproses atau memerlukan rekonsiliasi.']));
+    }
+} catch (Throwable $e) {
+    http_response_code(503);
+    exit(json_encode(['success'=>false,'message'=>'Gateway belum tersedia.']));
+}
 $ch = curl_init($url);
 curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => $payload,
     CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $tApiKey, 'Content-Type: application/json'], CURLOPT_TIMEOUT => 20]);
 $resp = curl_exec($ch); $http = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
 $data = json_decode($resp, true);
 
-if ($http === 200 && ($data['success'] ?? false)) {
+if ($http === 200 && ($data['success'] ?? false) && is_string($data['data']['reference'] ?? null) && $data['data']['reference'] !== '') {
     $d = $data['data'];
     // Simpan reference
     $stmt = $conn->prepare("UPDATE transactions SET reference_id = ?, updated_at = NOW() WHERE merchant_ref = ?");
     $stmt->bind_param("ss", $d['reference'], $merchant_ref);
-    $stmt->execute(); $stmt->close();
+    $conn->begin_transaction();
+    try {
+        $stmt->execute();
+        if ($stmt->affected_rows !== 1) throw new RuntimeException('Reference update failed');
+        $stmt->close();
+        iqra_finish_gateway_attempt($conn, $merchant_ref, 'created', $d['reference']);
+        $conn->commit();
+    } catch (Throwable $e) {
+        $conn->rollback();
+        http_response_code(503);
+        exit(json_encode(['success'=>false,'message'=>'Transaksi memerlukan rekonsiliasi.']));
+    }
 
     echo json_encode(['success' => true, 'data' => [
         'pay_code' => $d['pay_code'] ?? '',
@@ -122,5 +156,11 @@ if ($http === 200 && ($data['success'] ?? false)) {
         'reference' => $d['reference'] ?? '',
     ]]);
 } else {
-    echo json_encode(['success' => false, 'message' => $data['message'] ?? 'Gagal membuat transaksi.']);
+    try {
+        iqra_finish_gateway_attempt($conn, $merchant_ref, 'uncertain', null);
+    } catch (Throwable $e) {
+        error_log('[proses_tripay] finish gateway attempt failed: ' . get_class($e));
+    }
+    http_response_code(503);
+    echo json_encode(['success'=>false,'message'=>'Hasil pembuatan transaksi belum pasti. Hubungi administrator.']);
 }

@@ -10,7 +10,7 @@
 require_once __DIR__ . '/../includes/auth_middleware.php';
 
 function cb_log($msg) {
-    file_put_contents(__DIR__ . '/callback.log', date('Y-m-d H:i:s') . " [TRIPAY] $msg\n", FILE_APPEND);
+    error_log('[payment_callback] ' . str_replace(["\r", "\n"], ' ', $msg));
 }
 
 $raw = file_get_contents('php://input');
@@ -32,7 +32,7 @@ $private_key = $keys['tripay_private_key'] ?? '';
 
 // Verifikasi signature
 $expected = hash_hmac('sha256', $raw, $private_key);
-if (!hash_equals($expected, $callback_sig)) {
+if ($private_key === '' || !hash_equals($expected, $callback_sig)) {
     cb_log("Signature INVALID");
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'Invalid signature']);
@@ -44,6 +44,11 @@ $status = strtoupper($data['status'] ?? '');
 $reference = $data['reference'] ?? '';
 
 cb_log("Callback: $merchant_ref | status: $status | event: $callback_event");
+
+if ($callback_event !== 'payment_status' || !in_array($status, ['UNPAID', 'PAID', 'EXPIRED', 'FAILED'], true)) {
+    http_response_code(422);
+    exit(json_encode(['success' => false, 'message' => 'Unsupported event or status']));
+}
 
 // Mapping status Tripay -> internal
 // Tripay: UNPAID, PAID, EXPIRED, FAILED, REFUND
@@ -68,34 +73,19 @@ $donasi_map = [
 ];
 $donasi_status = $donasi_map[$status] ?? 'pending';
 
-// Update transactions (buku/kelas)
-$stmt = $conn->prepare("UPDATE transactions SET payment_status = ?, updated_at = NOW() WHERE merchant_ref = ? AND payment_gateway = 'tripay'");
-$stmt->bind_param("ss", $new_status, $merchant_ref);
-$stmt->execute();
-$affected1 = $stmt->affected_rows;
-$stmt->close();
-
-// Update donasi_transactions (pakai reference atau merchant_ref)
-$stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ?");
-$stmt->bind_param("ss", $donasi_status, $merchant_ref);
-$stmt->execute();
-$affected2 = $stmt->affected_rows;
-$stmt->close();
-
-cb_log("Update: $merchant_ref -> $new_status (transactions: $affected1, donasi: $affected2)");
-
-// Bagi hasil: catat earning bila transaksi PAID (idempotent)
-if ($new_status === 'PAID' && $affected1 > 0) {
-    require_once __DIR__ . '/../includes/earnings_helper.php';
-    $eid = earn_record($conn, $merchant_ref);
-    if ($eid > 0) cb_log("Earning tercatat: id=$eid untuk $merchant_ref");
-
-    // Fulfillment: beri hak akses pembeli (enrollment kelas berbayar)
-    require_once __DIR__ . '/../includes/fulfillment_helper.php';
-    if (iqra_fulfill_paid($conn, $merchant_ref)) {
-        cb_log("Fulfillment selesai untuk $merchant_ref");
+require_once __DIR__ . '/../includes/payment_integrity.php';
+try {
+    $handled = iqra_apply_purchase($conn, 'tripay', $merchant_ref, $new_status, iqra_tripay_order_amount($data), $reference);
+    if (!$handled) {
+        iqra_apply_donation($conn, 'tripay', $merchant_ref, $donasi_status, iqra_tripay_order_amount($data), $reference);
     }
+} catch (DomainException $e) {
+    http_response_code(409);
+    exit('Payment requires reconciliation');
+} catch (Throwable $e) {
+    error_log('[payment_callback] processing failed: ' . get_class($e));
+    http_response_code(503);
+    exit('Retry required');
 }
-
 http_response_code(200);
 echo json_encode(['success' => true]);

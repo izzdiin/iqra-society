@@ -37,7 +37,7 @@ if (!function_exists('iqra_fulfill_paid')) {
         }
 
         if ($trx['item_type'] === 'kelas') {
-            iqra_enroll_kelas($conn, (int)$trx['user_id'], (int)$trx['item_id'], (int)$trx['id']);
+            return iqra_enroll_kelas($conn, (int)$trx['user_id'], (int)$trx['item_id'], (int)$trx['id']) > 0;
         }
         // item_type 'buku': tidak ada baris yang perlu dibuat —
         // akses dibaca dari transaksi PAID ini (iqra_user_paid_item).

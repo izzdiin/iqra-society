@@ -10,7 +10,7 @@ require_once __DIR__ . '/../includes/auth_middleware.php';
 
 // Log untuk debugging
 function cb_log($msg) {
-    file_put_contents(__DIR__ . '/callback.log', date('Y-m-d H:i:s') . " [MIDTRANS] $msg\n", FILE_APPEND);
+    error_log('[payment_callback] ' . str_replace(["\r", "\n"], ' ', $msg));
 }
 
 $raw = file_get_contents('php://input');
@@ -39,17 +39,48 @@ $server_key = $keys['midtrans_server_key'] ?? '';
 
 // Verifikasi signature
 $expected = hash('sha512', $order_id . $status_code . $gross_amount . $server_key);
-if ($signature_key !== $expected) {
+if ($server_key === '' || !is_string($signature_key) || !hash_equals($expected, $signature_key)) {
     cb_log("Signature INVALID untuk $order_id");
     http_response_code(403);
     echo "Invalid signature";
     exit;
 }
 
+// The notification signature does not authenticate transaction_status.
+if (!is_string($order_id) || !preg_match('/\A[A-Za-z0-9_-]{1,100}\z/', $order_id)) {
+    http_response_code(400);
+    exit('Invalid order');
+}
+$base = str_starts_with($server_key, 'SB-Mid-server') ? 'https://api.sandbox.midtrans.com' : 'https://api.midtrans.com';
+$ch = curl_init($base . '/v2/' . rawurlencode($order_id) . '/status');
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Accept: application/json', 'Authorization: Basic ' . base64_encode($server_key . ':')],
+    CURLOPT_CONNECTTIMEOUT => 5,
+    CURLOPT_TIMEOUT => 15,
+    CURLOPT_FOLLOWLOCATION => false,
+]);
+$verified_raw = curl_exec($ch);
+$http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+$verified = is_string($verified_raw) ? json_decode($verified_raw, true) : null;
+if ($http !== 200 || !is_array($verified) || ($verified['order_id'] ?? null) !== $order_id ||
+    !isset($verified['gross_amount'], $verified['transaction_status'])) {
+    http_response_code(503);
+    exit('Status verification unavailable');
+}
+$gross_amount = $verified['gross_amount'];
+$transaction_status = $verified['transaction_status'];
+$fraud_status = $verified['fraud_status'] ?? '';
+
 // Tentukan status baru
-$new_status = 'UNPAID';
+$new_status = null;
 if ($transaction_status === 'capture') {
-    $new_status = ($fraud_status === 'challenge') ? 'CHALLENGE' : 'PAID';
+    if ($fraud_status !== 'accept') {
+        http_response_code(200);
+        exit('Review required');
+    }
+    $new_status = 'PAID';
 } elseif ($transaction_status === 'settlement') {
     $new_status = 'PAID';
 } elseif ($transaction_status === 'pending') {
@@ -58,35 +89,22 @@ if ($transaction_status === 'capture') {
     $new_status = 'FAILED';
 }
 
-// Update transactions (buku/kelas)
-$stmt = $conn->prepare("UPDATE transactions SET payment_status = ?, updated_at = NOW() WHERE merchant_ref = ? AND payment_gateway = 'midtrans'");
-$stmt->bind_param("ss", $new_status, $order_id);
-$stmt->execute();
-$affected1 = $stmt->affected_rows;
-$stmt->close();
+if ($new_status === null) { http_response_code(422); exit('Unsupported status'); }
 
-// Update donasi_transactions
-$stmt = $conn->prepare("UPDATE donasi_transactions SET transaction_status = ?, updated_at = NOW() WHERE order_id = ?");
-$donasi_status = strtolower($new_status) === 'paid' ? 'settlement' : strtolower($new_status);
-$stmt->bind_param("ss", $donasi_status, $order_id);
-$stmt->execute();
-$affected2 = $stmt->affected_rows;
-$stmt->close();
-
-cb_log("Update: $order_id -> $new_status (transactions: $affected1, donasi: $affected2)");
-
-// Bagi hasil: catat earning bila transaksi PAID (idempotent)
-if ($new_status === 'PAID' && $affected1 > 0) {
-    require_once __DIR__ . '/../includes/earnings_helper.php';
-    $eid = earn_record($conn, $order_id);
-    if ($eid > 0) cb_log("Earning tercatat: id=$eid untuk $order_id");
-
-    // Fulfillment: beri hak akses pembeli (enrollment kelas berbayar)
-    require_once __DIR__ . '/../includes/fulfillment_helper.php';
-    if (iqra_fulfill_paid($conn, $order_id)) {
-        cb_log("Fulfillment selesai untuk $order_id");
+require_once __DIR__ . '/../includes/payment_integrity.php';
+try {
+    $handled = iqra_apply_purchase($conn, 'midtrans', $order_id, $new_status, $gross_amount);
+    if (!$handled) {
+        $donasi_status = ['PAID' => 'settlement', 'UNPAID' => 'pending', 'FAILED' => 'failure'][$new_status];
+        iqra_apply_donation($conn, 'midtrans', $order_id, $donasi_status, $gross_amount);
     }
+} catch (DomainException $e) {
+    http_response_code(409);
+    exit('Payment requires reconciliation');
+} catch (Throwable $e) {
+    error_log('[payment_callback] processing failed: ' . get_class($e));
+    http_response_code(503);
+    exit('Retry required');
 }
-
 http_response_code(200);
 echo "OK";

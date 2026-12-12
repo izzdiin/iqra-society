@@ -71,7 +71,7 @@ $kq = $conn->query("SELECT key_name, key_value FROM gateway_settings");
 while ($r = $kq->fetch_assoc()) $keys[$r['key_name']] = $r['key_value'];
 
 $user_id = (int)$_SESSION['user_id'];
-$merchant_ref = strtoupper($item_type) . '-' . time() . '-' . rand(1000, 9999);
+$merchant_ref = strtoupper($item_type) . '-' . bin2hex(random_bytes(16));
 $item_name = $item['title'];
 
 if ($gateway === 'midtrans') {
@@ -83,6 +83,21 @@ if ($gateway === 'midtrans') {
     $is_prod = (strpos($server_key, 'SB-Mid-server') !== 0);
     $url = $is_prod ? 'https://app.midtrans.com/snap/v1/transactions' : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
 
+    require_once __DIR__ . '/../includes/gateway_attempt_helper.php';
+    mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+    $conn->begin_transaction();
+    try {
+        $stmt = $conn->prepare("INSERT INTO transactions (user_id,item_type,item_id,item_name,payment_gateway,merchant_ref,amount,payment_status) VALUES (?,?,?,?,'midtrans',?,?,'UNPAID')");
+        $stmt->bind_param("isissd", $user_id,$item_type,$item_id,$item_name,$merchant_ref,$amount);
+        $stmt->execute();
+        $stmt->close();
+        if (!iqra_claim_gateway_attempt($conn,$merchant_ref,'midtrans','purchase')) throw new RuntimeException('Duplicate order');
+        $conn->commit();
+    } catch (Throwable $e) {
+        $conn->rollback();
+        http_response_code(503);
+        exit(json_encode(['success'=>false,'message'=>'Gagal menyiapkan transaksi.']));
+    }
     $payload = json_encode([
         'transaction_details' => ['order_id' => $merchant_ref, 'gross_amount' => (int)$amount],
         'item_details' => [['id' => $item_type . '-' . $item_id, 'price' => (int)$amount, 'quantity' => 1, 'name' => substr($item_name, 0, 50)]],
@@ -97,19 +112,36 @@ if ($gateway === 'midtrans') {
     $data = json_decode($resp, true);
 
     if ($http === 201 && isset($data['token'])) {
-        $stmt = $conn->prepare("INSERT INTO transactions (user_id, item_type, item_id, item_name, payment_gateway, merchant_ref, snap_token, amount, payment_status) VALUES (?, ?, ?, ?, 'midtrans', ?, ?, ?, 'UNPAID')");
-        $stmt->bind_param("isisssd", $user_id, $item_type, $item_id, $item_name, $merchant_ref, $data['token'], $amount);
-        $stmt->execute(); $stmt->close();
+        $conn->begin_transaction();
+        try {
+            $stmt = $conn->prepare("UPDATE transactions SET snap_token=? WHERE merchant_ref=? AND payment_gateway='midtrans'");
+            $stmt->bind_param('ss',$data['token'],$merchant_ref);
+            $stmt->execute();
+            $stmt->close();
+            iqra_finish_gateway_attempt($conn,$merchant_ref,'created',$merchant_ref);
+            $conn->commit();
+        } catch (Throwable $e) {
+            $conn->rollback();
+            http_response_code(503);
+            exit(json_encode(['success'=>false,'message'=>'Transaksi memerlukan rekonsiliasi.']));
+        }
         echo json_encode(['success' => true, 'gateway' => 'midtrans', 'snap_token' => $data['token'], 'merchant_ref' => $merchant_ref]);
     } else {
-        $msg = $data['error_messages'][0] ?? 'Gagal membuat transaksi Midtrans';
-        echo json_encode(['success' => false, 'message' => $msg]);
+        try {
+            iqra_finish_gateway_attempt($conn,$merchant_ref,'uncertain',null);
+        } catch (Throwable $e) {
+            error_log('[checkout] finish gateway attempt failed: ' . get_class($e));
+        }
+        http_response_code(503);
+        echo json_encode(['success' => false, 'message' => 'Transaksi memerlukan rekonsiliasi.']);
     }
 } else {
     // Tripay - simpan transaksi, user pilih metode di halaman IQRA
-    $hmac_secret = ($keys['tripay_private_key'] ?? '') !== ''
-        ? $keys['tripay_private_key']
-        : hash('sha256', (defined('DB_PASSWORD') ? DB_PASSWORD : '') . '|iqra-tripay-sig');
+    $hmac_secret = $keys['tripay_private_key'] ?? '';
+    if ($hmac_secret === '') {
+        http_response_code(503);
+        exit(json_encode(['success'=>false,'message'=>'Gateway belum tersedia.']));
+    }
     $signature = hash_hmac('sha256', $merchant_ref . '|' . $user_id . '|' . (int)$amount, $hmac_secret);
     $stmt = $conn->prepare("INSERT INTO transactions (user_id, item_type, item_id, item_name, payment_gateway, merchant_ref, amount, payment_status, signature) VALUES (?, ?, ?, ?, 'tripay', ?, ?, 'UNPAID', ?)");
     if (!$stmt) {

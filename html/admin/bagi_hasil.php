@@ -39,12 +39,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $wid = (int)($_POST['wid'] ?? 0);
             $decision = $_POST['decision'] ?? ''; // approve | reject | paid
             $note = trim($_POST['admin_note'] ?? '');
-            $st = $conn->prepare("SELECT * FROM withdrawals WHERE id = ? AND status = 'requested' LIMIT 1");
-            // paid hanya dari approved
-            if ($decision === 'paid') {
-                $st = $conn->prepare("SELECT * FROM withdrawals WHERE id = ? AND status = 'approved' LIMIT 1");
-            }
-            $st->bind_param("i", $wid);
+            if (!in_array($decision, ['approve', 'reject', 'paid'], true)) {
+                $error = 'Keputusan tidak valid.';
+            } else {
+            $conn->begin_transaction();
+            try {
+            $expected = $decision === 'paid' ? 'approved' : 'requested';
+            $st = $conn->prepare("SELECT * FROM withdrawals WHERE id = ? AND status = ? FOR UPDATE");
+            $st->bind_param("is", $wid, $expected);
             $st->execute();
             $w = $st->get_result()->fetch_assoc();
             $st->close();
@@ -59,8 +61,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($decision === 'approve') {
                 // Konsumsi earning available tertua (FIFO) sejumlah amount (split bila perlu) secara atomik
                 $need = (float)$w['amount'];
-                $conn->begin_transaction();
-                try {
                     $st = $conn->prepare("SELECT * FROM seller_earnings WHERE teacher_id = ? AND status = 'available' ORDER BY available_at ASC, id ASC FOR UPDATE");
                     $st->bind_param("i", $w['teacher_id']);
                     $st->execute();
@@ -69,7 +69,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $avail = array_sum(array_column($rows, 'net'));
                     if ($avail < $need - 0.01) {
-                        $conn->rollback();
                         $error = 'Saldo tersedia pengajar tidak mencukupi (tersedia ' . earn_rupiah($avail) . ').';
                     } else {
                         $remain = $need;
@@ -111,28 +110,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $st->bind_param("si", $note, $wid);
                         $st->execute();
                         $st->close();
-                        $conn->commit();
                         if (function_exists('log_activity')) log_activity('APPROVE', 'bagi_hasil', "Setujui penarikan #$wid Rp " . number_format($need, 0, ',', '.'));
                         $success = 'Penarikan disetujui. Tandai "Sudah Dibayar" setelah transfer.';
                     }
-                } catch (mysqli_sql_exception $e) {
-                    $conn->rollback();
-                    if ((int)$e->getCode() === 1062) {
-                        $error = 'Split saldo parsial gagal karena constraint UNIQUE pada seller_earnings.transaction_id. Jalankan migrasi indeks dari checklist PR 2 bersama Izzdiin.';
-                    } else {
-                        $error = 'Gagal memproses persetujuan penarikan.';
-                        error_log('[bagi_hasil] SQL error: ' . $e->getMessage());
-                    }
-                } catch (Throwable $e) {
-                    $conn->rollback();
-                    $error = 'Gagal memproses: ' . $e->getMessage();
-                }
             } elseif ($decision === 'paid') {
                 $st = $conn->prepare("UPDATE withdrawals SET status = 'paid', processed_at = NOW() WHERE id = ?");
                 $st->bind_param("i", $wid);
                 $st->execute(); $st->close();
                 if (function_exists('log_activity')) log_activity('UPDATE', 'bagi_hasil', "Tandai lunas penarikan #$wid Rp " . number_format($w['amount'], 0, ',', '.'));
                 $success = 'Penarikan ditandai sudah dibayar.';
+            }
+            if ($error !== '') {
+                $conn->rollback();
+            } else {
+                $conn->commit();
+            }
+            } catch (Throwable $e) {
+                $conn->rollback();
+                $success = '';
+                $error = 'Gagal memproses penarikan. Hubungi administrator.';
+                error_log('[bagi_hasil] withdrawal decision failed: ' . get_class($e));
+            }
             }
         }
 
