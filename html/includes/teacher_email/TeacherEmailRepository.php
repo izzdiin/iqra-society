@@ -7,8 +7,16 @@ final class TeacherEmailRepository
     public const NON_FINAL = [
         'pending', 'approved_waiting_password', 'provisioning',
         'provisioning_failed', 'active', 'reset_approved_waiting_password',
+        'resetting', 'suspending', 'reactivating', 'needs_reconciliation',
         'suspended',
     ];
+
+    /**
+     * Kait simulasi kegagalan simpan lokal untuk tes rekonsiliasi.
+     * Hanya berfungsi bila konstanta TEACHER_EMAIL_TEST_MODE === true;
+     * tidak pernah aktif di produksi.
+     */
+    public bool $simulateCompleteFailureOnce = false;
 
     public function __construct(private mysqli $conn) {}
 
@@ -38,7 +46,6 @@ final class TeacherEmailRepository
         return $row ?: null;
     }
 
-    /** Record non-final milik user (pengajuan/mailbox yang sedang berjalan). */
     public function findNonFinalForUser(int $userId): ?array
     {
         $in = "'" . implode("','", self::NON_FINAL) . "'";
@@ -62,6 +69,17 @@ final class TeacherEmailRepository
         return $row ?: null;
     }
 
+    /** Role terkini user dari DB (bukan session), untuk cek role revocation. */
+    public function userRole(int $userId): ?string
+    {
+        $stmt = $this->conn->prepare('SELECT role FROM users WHERE id = ?');
+        $stmt->bind_param('i', $userId);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return $row ? (string)$row['role'] : null;
+    }
+
     public function insert(int $userId, string $localPart, string $emailAddress, string $provider): int
     {
         $stmt = $this->conn->prepare(
@@ -77,15 +95,15 @@ final class TeacherEmailRepository
     }
 
     /**
-     * Ubah status hanya bila status sekarang termasuk $from (penjaga
-     * idempotensi/klik ganda). $fields: kolom tambahan => nilai (string|int|null).
-     * Mengembalikan true bila baris benar-benar berubah.
+     * Bangun klausa SET dari $fields (kolom => string|int|null|'NOW()'|
+     * ['raw' => 'SQL literal internal']).
+     * @return array{0:string,1:string,2:array}
      */
-    public function transition(int $id, array $from, string $to, array $fields = []): bool
+    private function buildSets(array $fields): array
     {
-        $sets = ['status = ?', 'updated_at = NOW()'];
-        $types = 's';
-        $values = [$to];
+        $sets = [];
+        $types = '';
+        $values = [];
         foreach ($fields as $column => $value) {
             if (!preg_match('/^[a-z_]+$/', $column)) {
                 throw new InvalidArgumentException('Kolom tidak valid: ' . $column);
@@ -94,29 +112,171 @@ final class TeacherEmailRepository
                 $sets[] = $column . ' = NULL';
             } elseif ($value === 'NOW()') {
                 $sets[] = $column . ' = NOW()';
+            } elseif (is_array($value) && isset($value['raw'])) {
+                $sets[] = $column . ' = ' . $value['raw'];
             } else {
                 $sets[] = $column . ' = ?';
                 $types .= is_int($value) ? 'i' : 's';
                 $values[] = $value;
             }
         }
-        $in = "'" . implode("','", array_map(
-            static fn($s) => preg_replace('/[^a-z_]/', '', $s),
-            $from
-        )) . "'";
-        $sql = 'UPDATE teacher_email_accounts SET ' . implode(', ', $sets)
-            . " WHERE id = ? AND status IN ($in)";
-        $types .= 'i';
-        $values[] = $id;
+        return [implode(', ', $sets), $types, $values];
+    }
+
+    private function runUpdate(string $sql, string $types, array $values): bool
+    {
         $stmt = $this->conn->prepare($sql);
-        $stmt->bind_param($types, ...$values);
+        if ($types !== '') {
+            $stmt->bind_param($types, ...$values);
+        }
         $stmt->execute();
         $changed = $stmt->affected_rows > 0;
         $stmt->close();
         return $changed;
     }
 
-    /** Semua record + identitas pengajar, untuk halaman admin. */
+    public function transition(
+        int $id,
+        array $from,
+        string $to,
+        array $fields = [],
+        string $extraWhere = '',
+        string $extraTypes = '',
+        array $extraValues = []
+    ): bool {
+        [$setSql, $types, $values] = $this->buildSets(array_merge(
+            ['status' => $to, 'updated_at' => 'NOW()'],
+            $fields
+        ));
+        $in = "'" . implode("','", array_map(
+            static fn($s) => preg_replace('/[^a-z_]/', '', $s),
+            $from
+        )) . "'";
+        $sql = "UPDATE teacher_email_accounts SET $setSql WHERE id = ? AND status IN ($in)";
+        $types .= 'i';
+        $values[] = $id;
+        if ($extraWhere !== '') {
+            $sql .= ' AND (' . $extraWhere . ')';
+            $types .= $extraTypes;
+            $values = array_merge($values, $extraValues);
+        }
+        return $this->runUpdate($sql, $types, $values);
+    }
+
+    public function updateWhere(
+        int $id,
+        array $fields,
+        string $extraWhere,
+        string $extraTypes = '',
+        array $extraValues = []
+    ): bool {
+        [$setSql, $types, $values] = $this->buildSets(array_merge(
+            ['updated_at' => 'NOW()'],
+            $fields
+        ));
+        $sql = "UPDATE teacher_email_accounts SET $setSql WHERE id = ? AND ($extraWhere)";
+        $types .= 'i' . $extraTypes;
+        $values = array_merge($values, [$id], $extraValues);
+        return $this->runUpdate($sql, $types, $values);
+    }
+
+    /**
+     * Klaim operasi provider secara atomik: satu pemenang saja.
+     * Syarat: status termasuk $from dan belum ada operasi berjalan.
+     * Klaim kedaluwarsa TIDAK diambil alih di sini; hanya lewat
+     * rekonsiliasi admin.
+     */
+    public function claimOperation(
+        int $id,
+        array $from,
+        string $toStatus,
+        string $operationId,
+        string $operationType,
+        int $actorId,
+        array $fields = []
+    ): bool {
+        return $this->transition($id, $from, $toStatus, array_merge($fields, [
+            'operation_id' => $operationId,
+            'operation_type' => $operationType,
+            'operation_status' => 'claimed',
+            'operation_actor_id' => $actorId,
+            'operation_claimed_at' => 'NOW()',
+            'operation_expires_at' => ['raw' => 'DATE_ADD(NOW(), INTERVAL 10 MINUTE)'],
+            'operation_result_provider_user_id' => null,
+            'operation_result_status' => null,
+            'last_operation' => $operationType,
+            'last_error_code' => null,
+            'last_error_message' => null,
+        ]), 'operation_id IS NULL');
+    }
+
+    /** Catat hasil API sukses sebelum finalisasi lokal. */
+    public function markApiSucceeded(int $id, string $operationId, ?string $providerUserId, ?string $resultStatus): bool
+    {
+        return $this->updateWhere($id, [
+            'operation_status' => 'api_succeeded',
+            'operation_result_provider_user_id' => $providerUserId,
+            'operation_result_status' => $resultStatus,
+        ], 'operation_id = ? AND operation_status = \'claimed\'', 's', [$operationId]);
+    }
+
+    public static function clearedOperationFields(): array
+    {
+        return [
+            'operation_id' => null,
+            'operation_type' => null,
+            'operation_status' => null,
+            'operation_actor_id' => null,
+            'operation_claimed_at' => null,
+            'operation_expires_at' => null,
+            'operation_result_provider_user_id' => null,
+            'operation_result_status' => null,
+        ];
+    }
+
+    /**
+     * Finalisasi operasi: hanya pemilik operation_id yang sama boleh
+     * menyelesaikan. False = klaim bukan miliknya / simpan gagal;
+     * pemanggil wajib masuk needs_reconciliation.
+     */
+    public function completeOperation(
+        int $id,
+        array $from,
+        string $toStatus,
+        string $operationId,
+        array $fields = []
+    ): bool {
+        if ($this->simulateCompleteFailureOnce
+            && defined('TEACHER_EMAIL_TEST_MODE') && TEACHER_EMAIL_TEST_MODE === true) {
+            $this->simulateCompleteFailureOnce = false;
+            return false;
+        }
+        return $this->transition(
+            $id,
+            $from,
+            $toStatus,
+            array_merge($fields, self::clearedOperationFields()),
+            'operation_id = ?',
+            's',
+            [$operationId]
+        );
+    }
+
+    /** Tandai perlu rekonsiliasi; operation_id dipertahankan. */
+    public function markNeedsReconciliation(
+        int $id,
+        array $from,
+        string $operationId,
+        string $errorCode,
+        string $errorMessage
+    ): bool {
+        return $this->transition($id, $from, 'needs_reconciliation', [
+            'operation_status' => 'needs_reconciliation',
+            'last_error_code' => $errorCode,
+            'last_error_message' => substr($errorMessage, 0, 500),
+        ], 'operation_id = ?', 's', [$operationId]);
+    }
+
     public function listAll(?string $status = null, int $limit = 200): array
     {
         $sql = 'SELECT t.*, u.fullname, u.username, u.email AS login_email, u.no_hp, u.role AS user_role
@@ -125,8 +285,9 @@ final class TeacherEmailRepository
         if ($status !== null) {
             $sql .= ' WHERE t.status = ?';
         }
-        $sql .= ' ORDER BY FIELD(t.status, \'pending\', \'provisioning_failed\', \'approved_waiting_password\','
-            . ' \'reset_approved_waiting_password\', \'provisioning\', \'active\', \'suspended\','
+        $sql .= ' ORDER BY FIELD(t.status, \'needs_reconciliation\', \'pending\', \'provisioning_failed\','
+            . ' \'approved_waiting_password\', \'reset_approved_waiting_password\', \'provisioning\','
+            . ' \'resetting\', \'suspending\', \'reactivating\', \'active\', \'suspended\','
             . ' \'rejected\', \'cancelled\', \'closed\'), t.requested_at ASC LIMIT ?';
         $stmt = $this->conn->prepare($sql);
         if ($status !== null) {
@@ -145,7 +306,11 @@ final class TeacherEmailRepository
         if (!$this->tableExists()) {
             return 0;
         }
-        $r = $this->conn->query("SELECT COUNT(id) FROM teacher_email_accounts WHERE status = 'pending'");
+        $r = $this->conn->query(
+            "SELECT COUNT(id) FROM teacher_email_accounts
+             WHERE status = 'pending' OR reset_requested_at IS NOT NULL
+                OR status = 'needs_reconciliation'"
+        );
         return $r ? (int)$r->fetch_row()[0] : 0;
     }
 }

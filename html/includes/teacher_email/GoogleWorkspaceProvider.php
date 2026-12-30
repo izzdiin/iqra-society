@@ -142,11 +142,18 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
         if ($this->adminEmail === '') {
             throw new ProviderException('not_configured', 'GOOGLE_WORKSPACE_ADMIN_EMAIL belum dikonfigurasi.');
         }
+        $perms = @fileperms($this->serviceAccountKeyPath);
+        if ($perms !== false && ($perms & 0o007) !== 0) {
+            throw new ProviderException('not_configured', 'Permission file key service account terlalu terbuka; wajib tanpa akses other (maks 640).');
+        }
         $key = json_decode((string)file_get_contents($this->serviceAccountKeyPath), true);
         if (!is_array($key) || empty($key['client_email']) || empty($key['private_key'])) {
             throw new ProviderException('not_configured', 'File key service account Google tidak valid.');
         }
-        $tokenUri = (string)($key['token_uri'] ?? 'https://oauth2.googleapis.com/token');
+        // Token URI dipatok ke endpoint OAuth Google; nilai dari file key
+        // tidak dipercaya agar key yang dimanipulasi tidak mengarahkan JWT
+        // bertanda tangan ke server lain.
+        $tokenUri = 'https://oauth2.googleapis.com/token';
         $now = time();
         $jwt = self::buildJwt(
             ['alg' => 'RS256', 'typ' => 'JWT'],
@@ -193,6 +200,8 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
                 CURLOPT_CUSTOMREQUEST => $method,
                 CURLOPT_HTTPHEADER => $headers,
                 CURLOPT_TIMEOUT => 20,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_FOLLOWLOCATION => false,
             ]);
             if ($body !== null) {
                 curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
@@ -212,6 +221,8 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
             'content' => $body ?? '',
             'timeout' => 20,
             'ignore_errors' => true,
+            'follow_location' => 0,
+            'max_redirects' => 1,
         ]]);
         $raw = @file_get_contents($url, false, $context);
         if ($raw === false) {

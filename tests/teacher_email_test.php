@@ -7,6 +7,7 @@ require_once $base . '/UsernamePolicy.php';
 require_once $base . '/MockMailProvider.php';
 require_once $base . '/GoogleWorkspaceProvider.php';
 require_once $base . '/TeacherEmailService.php';
+require_once __DIR__ . '/TestDbGuard.php';
 
 $pass = 0;
 $fail = 0;
@@ -49,6 +50,11 @@ check('provisioning->active boleh', TeacherEmailService::canTransition('provisio
 check('active->suspended boleh', TeacherEmailService::canTransition('active', 'suspended'));
 check('suspended->active boleh', TeacherEmailService::canTransition('suspended', 'active'));
 check('closed tidak bisa ke mana-mana', !TeacherEmailService::canTransition('closed', 'active'));
+check('active->resetting boleh', TeacherEmailService::canTransition('active', 'resetting'));
+check('resetting->needs_reconciliation boleh', TeacherEmailService::canTransition('resetting', 'needs_reconciliation'));
+check('needs_reconciliation->active boleh', TeacherEmailService::canTransition('needs_reconciliation', 'active'));
+check('pending->resetting dilarang', !TeacherEmailService::canTransition('pending', 'resetting'));
+check('operation id uuid v4', (bool)preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', TeacherEmailService::newOperationId()));
 check('splitName dua kata', TeacherEmailService::splitName('Ahmad Fauzi') === ['Ahmad', 'Fauzi']);
 check('splitName satu kata', TeacherEmailService::splitName('Ahmad') === ['Ahmad', '-']);
 
@@ -100,8 +106,26 @@ check('jwt signature valid', openssl_verify($parts[0] . '.' . $parts[1], $sig, $
 // ProviderFactory bawaan aman
 check('config bawaan fitur mati', TeacherEmailConfig::enabled() === false);
 check('config bawaan provider mock', TeacherEmailConfig::providerName() === 'mock');
-check('factory mock', ProviderFactory::create('mock') instanceof MockMailProvider);
+check('mock langsung untuk unit', new MockMailProvider() instanceof MockMailProvider);
 check('factory google', ProviderFactory::create('google') instanceof GoogleWorkspaceProvider);
+check('lingkungan bawaan production', TeacherEmailConfig::environment() === 'production');
+check('mock tidak diizinkan di production', TeacherEmailConfig::mockAllowed() === false);
+try {
+    ProviderFactory::create('mock');
+    check('factory mock gagal tertutup di production', false);
+} catch (ProviderException $e) {
+    check('factory mock gagal tertutup di production', $e->errorCode === 'not_configured');
+}
+
+// Perlindungan database pengujian
+check('guard DB: tanpa opt-in ditolak', TestDbGuard::rejectionReason('127.0.0.1', 'iqra_te_test', null) !== null);
+check('guard DB: nama produksi ditolak', TestDbGuard::rejectionReason('127.0.0.1', 'iqrd4514_v2', '1') !== null);
+check('guard DB: nama mirip test ditolak', TestDbGuard::rejectionReason('127.0.0.1', 'production_test_backup', '1') !== null);
+check('guard DB: host publik ditolak', TestDbGuard::rejectionReason('203.0.113.10', 'iqra_te_test', '1') !== null);
+check('guard DB: hostname publik ditolak', TestDbGuard::rejectionReason('db.iqrasociety.id', 'iqra_te_test', '1') !== null);
+check('guard DB: lokal disposable diizinkan', TestDbGuard::rejectionReason('127.0.0.1', 'iqra_te_test', '1') === null);
+check('guard DB: suffix disposable diizinkan', TestDbGuard::rejectionReason('172.20.0.2', 'iqra_te_test_race', '1') === null);
+check('guard DB: container iso diizinkan', TestDbGuard::rejectionReason('te-db-iso', 'iqra_te_test', '1') === null);
 
 echo "\nHasil: $pass PASS, $fail FAIL\n";
 exit($fail === 0 ? 0 : 1);

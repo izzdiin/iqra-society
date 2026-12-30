@@ -16,6 +16,7 @@ define('WA_DEVICE_ID', '');
 // migration dijalankan dan kredensial Google siap (docs/email-pengajar.md).
 define('TEACHER_EMAIL_ENABLED', false);
 define('TEACHER_EMAIL_PROVIDER', 'mock'); // mock|google
+define('TEACHER_EMAIL_ENV', 'production'); // production|staging|development|test|local; mock hanya di development/test/local
 define('TEACHER_EMAIL_DOMAIN', 'iqrasociety.id');
 define('GOOGLE_WORKSPACE_ADMIN_EMAIL', 'admin@iqrasociety.id');
 // Path JSON key service account DI LUAR webroot, permission ketat. Jangan commit key.

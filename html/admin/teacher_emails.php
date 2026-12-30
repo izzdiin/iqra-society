@@ -38,6 +38,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'approve' => $service->approve($record, $admin_id),
                 'reject' => $service->reject($record, $admin_id, (string)($_POST['review_note'] ?? '')),
                 'approve_reset' => $service->approveReset($record, $admin_id),
+                'reject_reset' => $service->rejectReset($record, $admin_id, (string)($_POST['review_note'] ?? '')),
+                'reconcile' => $service->reconcile($record, $admin_id, !empty($_POST['confirm_adopt'])),
                 'suspend' => $service->suspend($record, $admin_id),
                 'reactivate' => $service->reactivate($record, $admin_id),
                 default => 'Tindakan tidak dikenal.',
@@ -51,18 +53,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $filter = $_GET['status'] ?? '';
 $valid_status = ['pending', 'approved_waiting_password', 'provisioning', 'provisioning_failed',
-    'active', 'reset_approved_waiting_password', 'suspended', 'rejected', 'cancelled', 'closed'];
+    'active', 'reset_approved_waiting_password', 'resetting', 'suspending', 'reactivating',
+    'needs_reconciliation', 'suspended', 'rejected', 'cancelled', 'closed'];
 $rows = $table_ready ? $repo->listAll(in_array($filter, $valid_status, true) ? $filter : null) : [];
 $status_label = [
     'pending' => 'Menunggu persetujuan', 'rejected' => 'Ditolak', 'cancelled' => 'Dibatalkan',
     'approved_waiting_password' => 'Menunggu password pengajar', 'provisioning' => 'Sedang dibuat',
     'active' => 'Aktif', 'provisioning_failed' => 'Gagal provisioning',
     'reset_approved_waiting_password' => 'Reset menunggu password baru',
+    'resetting' => 'Reset sedang diproses', 'suspending' => 'Suspend sedang diproses',
+    'reactivating' => 'Pengaktifan sedang diproses',
+    'needs_reconciliation' => 'Perlu rekonsiliasi',
     'suspended' => 'Suspended', 'closed' => 'Ditutup',
 ];
 $status_badge = [
     'pending' => 'bg-amber-100 text-amber-800', 'active' => 'bg-emerald-100 text-emerald-800',
     'provisioning_failed' => 'bg-red-100 text-red-800', 'rejected' => 'bg-red-100 text-red-800',
+    'needs_reconciliation' => 'bg-red-200 text-red-900',
     'suspended' => 'bg-gray-200 text-gray-700',
 ];
 $csrf = generate_csrf_token();
@@ -179,8 +186,11 @@ $pending_notifications = $repo->countPending();
                                     <span class="inline-block px-2.5 py-1 rounded-full text-xs font-semibold <?= $status_badge[$r['status']] ?? 'bg-blue-100 text-blue-800' ?>">
                                         <?= htmlspecialchars($status_label[$r['status']] ?? $r['status']) ?>
                                     </span>
-                                    <?php if ($r['status'] === 'active' && ($r['last_operation'] ?? '') === 'reset_requested'): ?>
-                                        <div class="text-xs text-amber-700 font-semibold mt-1">Reset password diajukan</div>
+                                    <?php if ($r['status'] === 'active' && !empty($r['reset_requested_at'])): ?>
+                                        <div class="text-xs text-amber-700 font-semibold mt-1">Reset password diajukan pengajar (<?= htmlspecialchars($r['reset_requested_at']) ?>)</div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($r['operation_id'])): ?>
+                                        <div class="text-xs text-gray-500 mt-1 break-all">Operasi <?= htmlspecialchars($r['operation_type'] ?? '-') ?>/<?= htmlspecialchars($r['operation_status'] ?? '-') ?> · <?= htmlspecialchars($r['operation_id']) ?></div>
                                     <?php endif; ?>
                                 </td>
                                 <td class="px-4 py-3 text-gray-500 whitespace-nowrap"><?= htmlspecialchars($r['requested_at']) ?></td>
@@ -199,12 +209,27 @@ $pending_notifications = $repo->countPending();
                                                    class="rounded-lg border border-gray-300 px-2 py-1.5 text-xs w-36">
                                             <button name="action" value="reject" class="px-3 py-1.5 rounded-lg border border-red-300 text-red-700 text-xs font-semibold hover:bg-red-50">Tolak</button>
                                         </form>
+                                    <?php elseif ($r['status'] === 'needs_reconciliation' || in_array($r['status'], ['provisioning', 'resetting', 'suspending', 'reactivating'], true)): ?>
+                                        <form method="post" class="flex flex-col gap-1" onsubmit="return confirm('Rekonsiliasi <?= htmlspecialchars($r['email_address'], ENT_QUOTES) ?>? Sistem memeriksa provider dan memfinalisasi lokal tanpa membuat mailbox kedua.');">
+                                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
+                                            <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
+                                            <label class="flex items-start gap-1 text-xs text-gray-600">
+                                                <input type="checkbox" name="confirm_adopt" value="1" class="mt-0.5">
+                                                <span>Saya sudah verifikasi manual mailbox provider ini milik pengajar tersebut (khusus konflik already_exists)</span>
+                                            </label>
+                                            <button name="action" value="reconcile" class="px-3 py-1.5 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800">Rekonsiliasi</button>
+                                        </form>
                                     <?php elseif ($r['status'] === 'active'): ?>
-                                        <?php if (($r['last_operation'] ?? '') === 'reset_requested'): ?>
+                                        <?php if (!empty($r['reset_requested_at'])): ?>
                                             <form method="post" onsubmit="return confirm('Setujui reset password <?= htmlspecialchars($r['email_address'], ENT_QUOTES) ?>? Pastikan identitas pengajar.');">
                                                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
                                                 <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
                                                 <button name="action" value="approve_reset" class="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800">Setujui Reset</button>
+                                            </form>
+                                            <form method="post" onsubmit="return confirm('Tolak pengajuan reset ini?');">
+                                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
+                                                <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
+                                                <button name="action" value="reject_reset" class="px-3 py-1.5 rounded-lg border border-red-300 text-red-700 text-xs font-semibold hover:bg-red-50">Tolak Reset</button>
                                             </form>
                                         <?php endif; ?>
                                         <form method="post" onsubmit="return confirm('Suspend mailbox <?= htmlspecialchars($r['email_address'], ENT_QUOTES) ?>? Pengajar tidak dapat login sampai diaktifkan lagi.');">

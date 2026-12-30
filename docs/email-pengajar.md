@@ -17,6 +17,7 @@ Bawaan aman: fitur mati, provider mock (tidak membuat mailbox sungguhan).
 ```php
 define('TEACHER_EMAIL_ENABLED', false);
 define('TEACHER_EMAIL_PROVIDER', 'mock'); // mock|google
+define('TEACHER_EMAIL_ENV', 'production'); // mock hanya development|test|local
 define('TEACHER_EMAIL_DOMAIN', 'iqrasociety.id');
 define('GOOGLE_WORKSPACE_ADMIN_EMAIL', 'admin@iqrasociety.id');
 define('GOOGLE_WORKSPACE_SERVICE_ACCOUNT_KEY_PATH', ''); // di luar webroot
@@ -72,3 +73,80 @@ cabut delegasi, lalu buat ulang.
    tetap ada dan dikelola manual di Admin Console.
 3. Tabel `teacher_email_accounts` boleh dibiarkan; `DROP TABLE` hanya bila
    fitur dibatalkan permanen dan data tidak diperlukan lagi.
+
+## Konsistensi operasi & rekonsiliasi
+
+- Setiap operasi provider (create/reset/suspend/reactivate) diklaim atomik
+  dengan `operation_id` UUID + status perantara (`provisioning`, `resetting`,
+  `suspending`, `reactivating`) **sebelum** API dipanggil. Operasi kedua
+  ditolak selama klaim berjalan; finalisasi hanya oleh `operation_id` yang
+  sama. Klaim berlaku 10 menit.
+- Hasil API sukses dicatat (`operation_status=api_succeeded` + ID/status
+  hasil) sebelum finalisasi lokal. Bila API sukses tetapi simpan lokal
+  gagal, record masuk `needs_reconciliation` dengan `operation_id` dan
+  error aman; mailbox tidak dibuat ulang.
+- Rekonsiliasi admin (halaman **Email Pengajar** → tombol **Rekonsiliasi**)
+  memeriksa provider lewat `findMailboxByEmail`, mencocokkan email, ID
+  provider, dan status suspended, lalu memfinalisasi lokal:
+  - create ditemukan cocok → `active`; tidak ditemukan → `provisioning_failed`
+    (aman dicoba lagi pengajar);
+  - suspend/reaktivasi mengikuti status provider sebenarnya;
+  - reset tidak dapat diverifikasi dari provider: bila API tercatat sukses
+    → `active`; bila hasil tidak diketahui → kembali menunggu password baru
+    dari pengajar;
+  - konflik identitas (ID berbeda, atau mailbox ada tanpa hasil operasi)
+    tetap diblokir. Adopsi mailbox konflik hanya dengan centang konfirmasi
+    verifikasi manual admin dan tercatat di audit log.
+- Klaim kedaluwarsa tidak diambil alih operasi normal; hanya rekonsiliasi
+  admin yang boleh mengambil alih, dengan audit.
+- Reset password hanya dapat disetujui admin bila pengajar benar-benar
+  meminta (`reset_requested_at/by` terisi pemilik mailbox). Admin tidak
+  dapat memulai reset sepihak; penolakan/pembatalan membersihkan flag.
+- Role pemilik dibaca ulang dari DB pada approve, provisioning, reset, dan
+  reaktivasi: role pengajar yang dicabut memblokir operasi tersebut.
+  Suspend tetap boleh untuk menonaktifkan mailbox mantan pengajar.
+- Satu slot pengajuan/mailbox non-final per pengajar ditegakkan unique
+  index `active_slot` di database, bukan hanya pemeriksaan aplikasi.
+- Provider `mock` gagal tertutup di `TEACHER_EMAIL_ENV=production|staging`;
+  mock hanya untuk `development|test|local`.
+
+## Deployment gate — WAJIB sebelum `TEACHER_EMAIL_ENABLED=true`
+
+Fitur **tidak boleh diaktifkan** sebelum semua butir berikut terbukti.
+Butir bertanda NOT RUN memblokir aktivasi.
+
+- [ ] PR direview dan disetujui user (+ auditor yang ditunjuk); merge hanya
+      atas persetujuan eksplisit.
+- [ ] Tipe `users.id` produksi terverifikasi dan migration disesuaikan;
+      migration dijalankan di staging lalu produksi dengan backup + rollback
+      plan tercatat.
+- [ ] Service account Google khusus fitur dibuat; Admin SDK API aktif;
+      domain-wide delegation scope
+      `https://www.googleapis.com/auth/admin.directory.user` terdaftar;
+      JSON key di luar webroot, permission maks 640 tanpa akses other,
+      tidak masuk Git/log; prosedur rotasi key tertulis.
+- [ ] Organizational unit `/Pengajar` dibuat (atau keputusan tertulis tidak
+      memakai OU) dan `GOOGLE_WORKSPACE_ORG_UNIT` diisi sesuai.
+- [ ] `TEACHER_EMAIL_ENV=production`, `TEACHER_EMAIL_PROVIDER=google`
+      (mock tertolak otomatis di production), flag tetap `false` sampai
+      pilot lulus.
+- [ ] Tes otomatis lulus dan tercatat: unit, integrasi disposable
+      (termasuk race klaim operasi, race pengajuan ganda, reset tanpa
+      permintaan ditolak, role revocation, perlindungan DB pengujian,
+      API sukses + simpan lokal gagal → rekonsiliasi, klaim kedaluwarsa),
+      `php -l`, simulasi browser UI pengajar/admin.
+- [ ] **Uji mailbox Google sungguhan pada akun pilot — NOT RUN, memblokir
+      aktivasi.** Wajib dibuktikan berurutan pada satu akun pilot:
+      buat mailbox lewat aplikasi → login webmail → ganti password saat
+      login pertama → aktifkan verifikasi dua langkah → kirim email keluar
+      → terima email dari luar → SPF/DKIM/DMARC PASS → reset password
+      lewat aplikasi (pengajar meminta, admin menyetujui) → suspend dan
+      login ditolak → reaktivasi dan login berhasil → tutup mailbox pilot
+      manual sesuai prosedur retensi.
+- [ ] Penanggung jawab operasional ditetapkan tertulis: persetujuan
+      pengajuan/reset, rekonsiliasi, suspend/retensi, rotasi secret API.
+- [ ] Rollback siap: `TEACHER_EMAIL_ENABLED=false` menutup pengajuan baru
+      seketika; mailbox Google yang sudah terbuat dikelola manual di Admin
+      Console; tabel boleh dibiarkan.
+- [ ] Pilot terbatas pengajar tepercaya sesudah gate di atas, pantau error
+      provisioning/rekonsiliasi, baru pembukaan umum.

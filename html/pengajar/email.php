@@ -64,6 +64,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         : 'Password email resmi berhasil diganti. Silakan login ke webmail.';
                 }
             }
+        } elseif ($action === 'cancel_reset_request' && $record) {
+            $error = $service->cancelResetRequest($record, $user_id) ?? '';
+            if (!$error) $success = 'Pengajuan reset dibatalkan.';
         } elseif ($action === 'request_reset' && $record) {
             $error = $service->requestReset($record, $user_id) ?? '';
             if (!$error) $success = 'Pengajuan reset terkirim. Menunggu persetujuan admin.';
@@ -85,6 +88,10 @@ $status_label = [
     'active' => 'Aktif',
     'provisioning_failed' => 'Pembuatan mailbox gagal — coba lagi',
     'reset_approved_waiting_password' => 'Reset disetujui — buat password baru',
+    'resetting' => 'Reset sedang diproses',
+    'suspending' => 'Penonaktifan sedang diproses',
+    'reactivating' => 'Pengaktifan sedang diproses',
+    'needs_reconciliation' => 'Sedang diverifikasi admin',
     'suspended' => 'Dinonaktifkan sementara',
     'closed' => 'Ditutup',
 ];
@@ -152,8 +159,13 @@ $csrf = generate_csrf_token();
                            class="px-4 py-2.5 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800">
                             <i class="fa-solid fa-inbox mr-2"></i>Buka Webmail
                         </a>
-                        <?php if (($record['last_operation'] ?? '') === 'reset_requested'): ?>
+                        <?php if (!empty($record['reset_requested_at'])): ?>
                             <span class="px-4 py-2.5 rounded-xl bg-amber-100 text-amber-800 text-sm font-semibold">Reset password menunggu persetujuan admin</span>
+                            <form method="post" onsubmit="return confirm('Batalkan pengajuan reset password?');">
+                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
+                                <input type="hidden" name="action" value="cancel_reset_request">
+                                <button class="px-4 py-2.5 rounded-xl border border-red-300 text-sm font-semibold text-red-700 hover:bg-red-50">Batalkan Pengajuan Reset</button>
+                            </form>
                         <?php else: ?>
                             <form method="post" onsubmit="return confirm('Ajukan reset password email resmi?');">
                                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
@@ -201,6 +213,12 @@ $csrf = generate_csrf_token();
                         <input type="hidden" name="action" value="cancel">
                         <button class="px-4 py-2.5 rounded-xl border border-red-300 text-sm font-semibold text-red-700 hover:bg-red-50">Batalkan Pengajuan</button>
                     </form>
+                </div>
+            <?php elseif ($record && in_array($status, ['needs_reconciliation', 'resetting', 'suspending', 'reactivating', 'provisioning'], true)): ?>
+                <div class="rounded-2xl bg-white shadow-sm border border-gray-100 p-6 text-sm text-gray-600">
+                    <p class="font-bold text-emerald-900 break-all"><?= htmlspecialchars($record['email_address']) ?></p>
+                    <p class="mt-2 font-semibold text-amber-700"><?= htmlspecialchars($status_label[$status]) ?></p>
+                    <p class="mt-2">Operasi email resmi Anda sedang diproses/diverifikasi. Jangan ulangi operasi yang sama; hubungi admin bila status ini tidak berubah.</p>
                 </div>
             <?php elseif ($record && $status === 'suspended'): ?>
                 <div class="rounded-2xl bg-white shadow-sm border border-gray-100 p-6 text-sm text-gray-600">
