@@ -11,6 +11,17 @@ define('SMTP_SECURE', 'ssl');
 define('WA_BASE_URL', '');
 define('WA_DEVICE_ID', '');
 
+// Email resmi pengajar (pengajar mengajukan, admin menyetujui).
+// Bawaan aman: fitur MATI dan provider mock. Aktifkan hanya sesudah
+// migration dijalankan dan kredensial Google siap (docs/email-pengajar.md).
+define('TEACHER_EMAIL_ENABLED', false);
+define('TEACHER_EMAIL_PROVIDER', 'mock'); // mock|google
+define('TEACHER_EMAIL_DOMAIN', 'iqrasociety.id');
+define('GOOGLE_WORKSPACE_ADMIN_EMAIL', 'admin@iqrasociety.id');
+// Path JSON key service account DI LUAR webroot, permission ketat. Jangan commit key.
+define('GOOGLE_WORKSPACE_SERVICE_ACCOUNT_KEY_PATH', '');
+define('GOOGLE_WORKSPACE_ORG_UNIT', ''); // mis. /Pengajar bila OU sudah dibuat
+
 function getWaHeaders()
 {
     return [

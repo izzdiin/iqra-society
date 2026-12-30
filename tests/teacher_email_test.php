@@ -1,0 +1,107 @@
+<?php
+// Harness unit CLI fitur email pengajar. Jalankan: php tests/teacher_email_test.php
+// Tanpa DB/jaringan: UsernamePolicy, transisi status, MockMailProvider, JWT Google.
+
+$base = __DIR__ . '/../html/includes/teacher_email';
+require_once $base . '/UsernamePolicy.php';
+require_once $base . '/MockMailProvider.php';
+require_once $base . '/GoogleWorkspaceProvider.php';
+require_once $base . '/TeacherEmailService.php';
+
+$pass = 0;
+$fail = 0;
+function check(string $name, bool $cond): void
+{
+    global $pass, $fail;
+    if ($cond) {
+        $pass++;
+        echo "PASS $name\n";
+    } else {
+        $fail++;
+        echo "FAIL $name\n";
+    }
+}
+
+// UsernamePolicy
+check('username valid nama.depan', UsernamePolicy::validate('ahmad.fauzi') === null);
+check('username valid satu kata', UsernamePolicy::validate('ahmad') === null);
+check('username huruf besar dinormalisasi', UsernamePolicy::normalize('Ahmad.Fauzi') === 'ahmad.fauzi'
+    && UsernamePolicy::validate('Ahmad.Fauzi') === null);
+check('username terlalu pendek ditolak', UsernamePolicy::validate('ab') !== null);
+check('username terlalu panjang ditolak', UsernamePolicy::validate(str_repeat('a', 41)) !== null);
+check('username diawali angka ditolak', UsernamePolicy::validate('1ahmad') !== null);
+check('username titik ganda ditolak', UsernamePolicy::validate('ahmad..fauzi') !== null);
+check('username tanda hubung ditolak', UsernamePolicy::validate('ahmad-fauzi') !== null);
+check('username garis bawah ditolak', UsernamePolicy::validate('ahmad_fauzi') !== null);
+check('username admin terlarang', UsernamePolicy::validate('admin') !== null);
+check('username support terlarang', UsernamePolicy::validate('support') !== null);
+check('username segmen resmi terlarang', UsernamePolicy::validate('ahmad.admin') !== null);
+check('username no.reply terlarang', UsernamePolicy::validate('no.reply') !== null);
+check('saran dari nama lengkap', UsernamePolicy::suggest('Ahmad Fauzi, S.Pd.') === 'ahmad.fauzi');
+check('saran nama tiga kata', UsernamePolicy::suggest('Muhammad Zia Albana') === 'muhammad.zia.albana');
+check('saran buang inisial', UsernamePolicy::suggest('A. Fauzi Rahman') === 'fauzi.rahman');
+
+// Transisi status
+check('pending->approved boleh', TeacherEmailService::canTransition('pending', 'approved_waiting_password'));
+check('pending->active dilarang', !TeacherEmailService::canTransition('pending', 'active'));
+check('approved->provisioning boleh', TeacherEmailService::canTransition('approved_waiting_password', 'provisioning'));
+check('provisioning->active boleh', TeacherEmailService::canTransition('provisioning', 'active'));
+check('active->suspended boleh', TeacherEmailService::canTransition('active', 'suspended'));
+check('suspended->active boleh', TeacherEmailService::canTransition('suspended', 'active'));
+check('closed tidak bisa ke mana-mana', !TeacherEmailService::canTransition('closed', 'active'));
+check('splitName dua kata', TeacherEmailService::splitName('Ahmad Fauzi') === ['Ahmad', 'Fauzi']);
+check('splitName satu kata', TeacherEmailService::splitName('Ahmad') === ['Ahmad', '-']);
+
+// MockMailProvider
+$mock = new MockMailProvider();
+$box = $mock->createMailbox('ahmad.fauzi@iqrasociety.id', 'Ahmad', 'Fauzi', 'password-awal-123');
+check('mock create id berawalan mock-', str_starts_with($box->providerUserId, 'mock-'));
+check('mock find menemukan mailbox', $mock->findMailboxByEmail('ahmad.fauzi@iqrasociety.id') !== null);
+check('mock find tidak menemukan yang lain', $mock->findMailboxByEmail('lain@iqrasociety.id') === null);
+try {
+    $mock->createMailbox('ahmad.fauzi@iqrasociety.id', 'Ahmad', 'Fauzi', 'password-awal-123');
+    check('mock create duplikat ditolak', false);
+} catch (ProviderException $e) {
+    check('mock create duplikat ditolak', $e->errorCode === 'already_exists');
+}
+$mock->failNextCreateWith = 'password_policy';
+try {
+    $mock->createMailbox('baru@iqrasociety.id', 'Baru', '-', 'x');
+    check('mock simulasi password_policy', false);
+} catch (ProviderException $e) {
+    check('mock simulasi password_policy', $e->errorCode === 'password_policy');
+}
+$mock->suspendMailbox($box->providerUserId, $box->emailAddress);
+check('mock suspend', $mock->findMailboxByEmail($box->emailAddress)->status === 'suspended');
+$mock->reactivateMailbox($box->providerUserId, $box->emailAddress);
+check('mock reactivate', $mock->findMailboxByEmail($box->emailAddress)->status === 'active');
+$mock->resetPassword($box->providerUserId, $box->emailAddress, 'password-baru-123');
+check('mock reset tidak error', true);
+
+// JWT RS256 Google (kunci dibuat sesaat, tanpa jaringan)
+$key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+openssl_pkey_export($key, $pem);
+$details = openssl_pkey_get_details($key);
+$jwt = GoogleWorkspaceProvider::buildJwt(
+    ['alg' => 'RS256', 'typ' => 'JWT'],
+    ['iss' => 'sa@example.iam.gserviceaccount.com', 'sub' => 'admin@iqrasociety.id',
+     'scope' => 'https://www.googleapis.com/auth/admin.directory.user',
+     'aud' => 'https://oauth2.googleapis.com/token', 'iat' => 1, 'exp' => 3601],
+    $pem
+);
+$parts = explode('.', $jwt);
+check('jwt tiga bagian', count($parts) === 3);
+$decode = static fn(string $s): array => json_decode(base64_decode(strtr($s, '-_', '+/')), true);
+check('jwt header RS256', ($decode($parts[0])['alg'] ?? '') === 'RS256');
+check('jwt claims sub admin', ($decode($parts[1])['sub'] ?? '') === 'admin@iqrasociety.id');
+$sig = base64_decode(strtr($parts[2], '-_', '+/'));
+check('jwt signature valid', openssl_verify($parts[0] . '.' . $parts[1], $sig, $details['key'], OPENSSL_ALGO_SHA256) === 1);
+
+// ProviderFactory bawaan aman
+check('config bawaan fitur mati', TeacherEmailConfig::enabled() === false);
+check('config bawaan provider mock', TeacherEmailConfig::providerName() === 'mock');
+check('factory mock', ProviderFactory::create('mock') instanceof MockMailProvider);
+check('factory google', ProviderFactory::create('google') instanceof GoogleWorkspaceProvider);
+
+echo "\nHasil: $pass PASS, $fail FAIL\n";
+exit($fail === 0 ? 0 : 1);

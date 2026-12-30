@@ -32,6 +32,9 @@ $current_page = basename($_SERVER['PHP_SELF']);
     <a href="keuangan.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'keuangan.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
         <i class="fa-solid fa-wallet"></i> Keuangan
     </a>
+    <a href="email.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'email.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
+        <i class="fa-solid fa-envelope"></i> Email Resmi
+    </a>
     <a href="profile.php" class="flex items-center gap-3 px-4 py-3 rounded-xl transition <?= ($current_page == 'profile.php') ? 'bg-emerald-800 text-white' : 'text-emerald-200 hover:bg-emerald-900' ?>">
         <i class="fa-solid fa-user-gear"></i> Profil
     </a>
