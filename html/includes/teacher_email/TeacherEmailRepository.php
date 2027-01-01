@@ -18,6 +18,9 @@ final class TeacherEmailRepository
      */
     public bool $simulateCompleteFailureOnce = false;
 
+    /** Kait simulasi kegagalan markApiSucceeded untuk tes. */
+    public bool $simulateMarkApiSucceededFailureOnce = false;
+
     public function __construct(private mysqli $conn) {}
 
     public function tableExists(): bool
@@ -204,6 +207,7 @@ final class TeacherEmailRepository
             'operation_expires_at' => ['raw' => 'DATE_ADD(NOW(), INTERVAL 10 MINUTE)'],
             'operation_result_provider_user_id' => null,
             'operation_result_status' => null,
+            'operation_api_succeeded' => 0,
             'last_operation' => $operationType,
             'last_error_code' => null,
             'last_error_message' => null,
@@ -213,8 +217,14 @@ final class TeacherEmailRepository
     /** Catat hasil API sukses sebelum finalisasi lokal. */
     public function markApiSucceeded(int $id, string $operationId, ?string $providerUserId, ?string $resultStatus): bool
     {
+        if ($this->simulateMarkApiSucceededFailureOnce
+            && defined('TEACHER_EMAIL_TEST_MODE') && TEACHER_EMAIL_TEST_MODE === true) {
+            $this->simulateMarkApiSucceededFailureOnce = false;
+            return false;
+        }
         return $this->updateWhere($id, [
             'operation_status' => 'api_succeeded',
+            'operation_api_succeeded' => 1,
             'operation_result_provider_user_id' => $providerUserId,
             'operation_result_status' => $resultStatus,
         ], 'operation_id = ? AND operation_status = \'claimed\'', 's', [$operationId]);
@@ -231,6 +241,7 @@ final class TeacherEmailRepository
             'operation_expires_at' => null,
             'operation_result_provider_user_id' => null,
             'operation_result_status' => null,
+            'operation_api_succeeded' => 0,
         ];
     }
 
@@ -271,10 +282,63 @@ final class TeacherEmailRepository
         string $errorMessage
     ): bool {
         return $this->transition($id, $from, 'needs_reconciliation', [
-            'operation_status' => 'needs_reconciliation',
+            // Hasil API yang sudah tercatat sukses tidak ditimpa: rekonsiliasi
+            // reset membutuhkannya untuk membedakan sukses vs tidak diketahui.
+            'operation_status' => ['raw' => "CASE WHEN operation_status = 'api_succeeded' "
+                . "THEN operation_status ELSE 'needs_reconciliation' END"],
             'last_error_code' => $errorCode,
             'last_error_message' => substr($errorMessage, 0, 500),
         ], 'operation_id = ?', 's', [$operationId]);
+    }
+
+    /**
+     * Klaim rekonsiliasi secara atomik untuk SATU admin.
+     *
+     * operation_id dirotasi ke lease rekonsiliasi baru ($newOperationId)
+     * dengan operation_status='reconciling' dan masa berlaku 10 menit.
+     * Predikat menuntut operation_id lama persis yang dibaca pemanggil,
+     * sehingga admin kedua yang membaca record yang sama selalu kalah:
+     * operation_id sudah berubah. Rekonsiliasi yang sedang berjalan
+     * (reconciling belum kedaluwarsa) tidak dapat diambil alih; lease
+     * kedaluwarsa boleh diklaim ulang. Finalisasi hanya oleh pemilik
+     * lease baru lewat completeOperation.
+     */
+    public function claimReconciliation(
+        int $id,
+        string $expectedOperationId,
+        string $newOperationId,
+        int $adminId
+    ): bool {
+        return $this->updateWhere($id, [
+            'operation_id' => $newOperationId,
+            'operation_status' => 'reconciling',
+            'operation_actor_id' => $adminId,
+            'operation_claimed_at' => 'NOW()',
+            'operation_expires_at' => ['raw' => 'DATE_ADD(NOW(), INTERVAL 10 MINUTE)'],
+        ], "operation_id = ? AND ("
+            . "(status = 'needs_reconciliation' AND (operation_status IS NULL "
+            . "OR operation_status <> 'reconciling' OR operation_expires_at < NOW())) "
+            . "OR (status IN ('provisioning','resetting','suspending','reactivating') "
+            . "AND operation_expires_at < NOW()))",
+            's', [$expectedOperationId]);
+    }
+
+    /**
+     * Lepas lease rekonsiliasi tanpa finalisasi (pemeriksaan provider
+     * gagal / konflik menunggu konfirmasi): record kembali
+     * needs_reconciliation dan lease langsung kedaluwarsa agar admin
+     * berikutnya dapat mengklaim. Hanya pemilik lease yang dapat melepas.
+     * operation_status api_succeeded dipertahankan.
+     */
+    public function releaseReconciliationClaim(int $id, string $operationId): bool
+    {
+        return $this->transition($id, [
+            'needs_reconciliation', 'provisioning', 'resetting', 'suspending', 'reactivating',
+        ], 'needs_reconciliation', [
+            'operation_status' => ['raw' => "CASE WHEN operation_status = 'api_succeeded' "
+                . "THEN operation_status ELSE 'needs_reconciliation' END"],
+            'operation_expires_at' => ['raw' => 'DATE_SUB(NOW(), INTERVAL 1 SECOND)'],
+        ], "operation_id = ? AND operation_status = 'reconciling'", 's', [$operationId]);
     }
 
     public function listAll(?string $status = null, int $limit = 200): array

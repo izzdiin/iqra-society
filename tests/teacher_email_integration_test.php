@@ -235,7 +235,8 @@ $citraRecord = $repo->findById((int)$citraRecord['id']);
 check('API sukses + simpan lokal gagal -> needs_reconciliation',
     $err !== null && $citraRecord['status'] === 'needs_reconciliation'
     && !empty($citraRecord['operation_id'])
-    && $citraRecord['operation_status'] === 'needs_reconciliation');
+    && $citraRecord['operation_status'] === 'api_succeeded'
+    && (int)$citraRecord['operation_api_succeeded'] === 1);
 check('mailbox mock citra memang terbuat di provider',
     $mock->findMailboxByEmail('citra.lestari@iqrasociety.id') !== null);
 check('rekonsiliasi admin memfinalisasi tanpa duplikat',
@@ -293,6 +294,142 @@ check('eka mengajukan', $err === null);
 $conn->query("UPDATE users SET role = 'pembelajar' WHERE id = $ekaId");
 $err = $service->approve($ekaRecord, 3);
 check('role dicabut: approve pengajuan ditolak', $err !== null);
+
+// --- Temuan audit 1 Jan 2027: timeout, markApiSucceeded, race rekonsiliasi ---
+function makeTeacher($conn, $service, $repo, string $name, string $username, string $local): array
+{
+    $conn->query("INSERT INTO users (fullname, username, email, role) VALUES ('$name', '$username', '$username@example.com', 'pengajar')");
+    $uid = (int)$conn->insert_id;
+    $user = ['id' => $uid, 'fullname' => $name, 'role' => 'pengajar'];
+    [$rec, $err] = $service->request($user, $local);
+    if ($err !== null || $service->approve($rec, 3) !== null) {
+        throw new RuntimeException('setup makeTeacher gagal: ' . $local);
+    }
+    return [$user, $repo->findById((int)$rec['id'])];
+}
+
+// 1a. Timeout create sesudah mailbox terbuat: needs_reconciliation, bukan retry.
+[$fajar, $fajarRecord] = makeTeacher($conn, $service, $repo, 'Fajar Nugroho', 'fajar', 'fajar.nugroho');
+$mock->timeoutNextAfterApply = true;
+$err = $service->provision($fajarRecord, $fajar, 'password-fajar-123');
+$fajarRecord = $repo->findById((int)$fajarRecord['id']);
+check('timeout create -> needs_reconciliation outcome_unknown',
+    $err !== null && $fajarRecord['status'] === 'needs_reconciliation'
+    && $fajarRecord['last_error_code'] === 'outcome_unknown'
+    && !empty($fajarRecord['operation_id']));
+check('timeout create: mailbox terlanjur ada di provider',
+    $mock->findMailboxByEmail('fajar.nugroho@iqrasociety.id') !== null);
+$err = $service->provision($fajarRecord, $fajar, 'password-fajar-123');
+check('retry provision sesudah timeout ditolak (anti duplikat)', $err !== null);
+$err = $service->reconcile($fajarRecord, 3, false);
+check('rekonsiliasi timeout create tanpa konfirmasi adopsi diblokir', $err !== null);
+check('rekonsiliasi timeout create dengan konfirmasi adopsi aktif',
+    $service->reconcile($repo->findById((int)$fajarRecord['id']), 3, true) === null);
+$fajarRecord = $repo->findById((int)$fajarRecord['id']);
+check('fajar active sesudah rekonsiliasi timeout', $fajarRecord['status'] === 'active'
+    && empty($fajarRecord['operation_id']));
+
+// 1b. Timeout reset: tidak langsung kembali menunggu; rekonsiliasi membuka jalur aman.
+$record = $repo->findById((int)$record['id']);
+check('ahmad mengajukan reset untuk uji timeout', $service->requestReset($record, 1) === null);
+$record = $repo->findById((int)$record['id']);
+check('admin menyetujui reset uji timeout', $service->approveReset($record, 3) === null);
+$record = $repo->findById((int)$record['id']);
+$mock->timeoutNextAfterApply = true;
+$err = $service->resetPassword($record, 1, 'password-timeout-123');
+$record = $repo->findById((int)$record['id']);
+check('timeout reset -> needs_reconciliation, bukan menunggu password',
+    $err !== null && $record['status'] === 'needs_reconciliation'
+    && $record['last_error_code'] === 'outcome_unknown');
+$err = $service->resetPassword($record, 1, 'password-timeout-456');
+check('retry reset sesudah timeout ditolak sebelum rekonsiliasi', $err !== null);
+check('rekonsiliasi reset tidak diketahui', $service->reconcile($record, 3) === null);
+$record = $repo->findById((int)$record['id']);
+check('sesudah rekonsiliasi kembali menunggu password baru',
+    $record['status'] === 'reset_approved_waiting_password' && empty($record['operation_id']));
+check('reset ulang sesudah rekonsiliasi berhasil',
+    $service->resetPassword($record, 1, 'password-sesudah-rekonsiliasi-123') === null);
+$record = $repo->findById((int)$record['id']);
+check('ahmad active lagi sesudah reset ulang', $record['status'] === 'active');
+
+// 1c. Timeout suspend lalu timeout reactivate: rekonsiliasi mengikuti provider.
+$mock->timeoutNextAfterApply = true;
+$err = $service->suspend($record, 3);
+$record = $repo->findById((int)$record['id']);
+check('timeout suspend -> needs_reconciliation',
+    $err !== null && $record['status'] === 'needs_reconciliation'
+    && $record['last_error_code'] === 'outcome_unknown');
+check('rekonsiliasi timeout suspend', $service->reconcile($record, 3) === null);
+$record = $repo->findById((int)$record['id']);
+check('suspend terbukti di provider -> suspended', $record['status'] === 'suspended');
+$mock->timeoutNextAfterApply = true;
+$err = $service->reactivate($record, 3);
+$record = $repo->findById((int)$record['id']);
+check('timeout reactivate -> needs_reconciliation',
+    $err !== null && $record['status'] === 'needs_reconciliation');
+check('rekonsiliasi timeout reactivate', $service->reconcile($record, 3) === null);
+$record = $repo->findById((int)$record['id']);
+check('reaktivasi terbukti di provider -> active', $record['status'] === 'active');
+
+// 2. markApiSucceeded gagal: finalisasi tidak dilanjutkan.
+[$gita, $gitaRecord] = makeTeacher($conn, $service, $repo, 'Gita Prameswari', 'gita', 'gita.prameswari');
+$repo->simulateMarkApiSucceededFailureOnce = true;
+$err = $service->provision($gitaRecord, $gita, 'password-gita-123');
+$gitaRecord = $repo->findById((int)$gitaRecord['id']);
+check('markApiSucceeded gagal create -> needs_reconciliation, tidak active',
+    $err !== null && $gitaRecord['status'] === 'needs_reconciliation'
+    && $gitaRecord['last_error_code'] === 'api_result_record_failed'
+    && (int)$gitaRecord['operation_api_succeeded'] === 0
+    && !empty($gitaRecord['operation_id']));
+check('rekonsiliasi markApiSucceeded gagal dengan konfirmasi adopsi',
+    $service->reconcile($gitaRecord, 3, true) === null);
+$gitaRecord = $repo->findById((int)$gitaRecord['id']);
+check('gita active sesudah rekonsiliasi', $gitaRecord['status'] === 'active');
+$repo->simulateMarkApiSucceededFailureOnce = true;
+$err = $service->suspend($gitaRecord, 3);
+$gitaRecord = $repo->findById((int)$gitaRecord['id']);
+check('markApiSucceeded gagal suspend -> needs_reconciliation',
+    $err !== null && $gitaRecord['status'] === 'needs_reconciliation'
+    && $gitaRecord['last_error_code'] === 'api_result_record_failed');
+check('rekonsiliasi suspend markApiSucceeded gagal', $service->reconcile($gitaRecord, 3) === null);
+$gitaRecord = $repo->findById((int)$gitaRecord['id']);
+check('gita suspended sesudah rekonsiliasi', $gitaRecord['status'] === 'suspended');
+check('gita diaktifkan lagi', $service->reactivate($gitaRecord, 3) === null);
+
+// 3. Dua admin rekonsiliasi bersamaan: satu lease menang.
+[$hadi, $hadiRecord] = makeTeacher($conn, $service, $repo, 'Hadi Wijaya', 'hadi', 'hadi.wijaya');
+$mock->timeoutNextAfterApply = true;
+$service->provision($hadiRecord, $hadi, 'password-hadi-123');
+$hadiRecord = $repo->findById((int)$hadiRecord['id']);
+check('hadi needs_reconciliation untuk uji race', $hadiRecord['status'] === 'needs_reconciliation');
+$oldOp = (string)$hadiRecord['operation_id'];
+$leaseA = TeacherEmailService::newOperationId();
+$leaseB = TeacherEmailService::newOperationId();
+$claimA = $repo->claimReconciliation((int)$hadiRecord['id'], $oldOp, $leaseA, 3);
+$claimB = $repo2->claimReconciliation((int)$hadiRecord['id'], $oldOp, $leaseB, 3);
+check('race klaim rekonsiliasi dua koneksi: satu menang', $claimA === true && $claimB === false);
+$hadiRecord = $repo->findById((int)$hadiRecord['id']);
+check('lease rekonsiliasi tercatat reconciling',
+    $hadiRecord['operation_id'] === $leaseA && $hadiRecord['operation_status'] === 'reconciling');
+$err = $service->reconcile($hadiRecord, 3, true);
+check('admin kedua rekonsiliasi saat lease berjalan ditolak', $err !== null);
+$err = $service->provision($hadiRecord, $hadi, 'password-hadi-123');
+check('operasi normal menabrak lease rekonsiliasi ditolak', $err !== null);
+check('finalisasi lease salah ditolak',
+    $repo->completeOperation((int)$hadiRecord['id'], ['needs_reconciliation'], 'active', $leaseB) === false);
+check('lepas lease oleh bukan pemilik ditolak',
+    $repo->releaseReconciliationClaim((int)$hadiRecord['id'], $leaseB) === false);
+check('lepas lease oleh pemilik berhasil',
+    $repo->releaseReconciliationClaim((int)$hadiRecord['id'], $leaseA) === true);
+$hadiRecord = $repo->findById((int)$hadiRecord['id']);
+check('sesudah lepas lease kembali needs_reconciliation',
+    $hadiRecord['status'] === 'needs_reconciliation'
+    && $hadiRecord['operation_status'] === 'needs_reconciliation');
+check('rekonsiliasi sesudah lease dilepas berhasil',
+    $service->reconcile($hadiRecord, 3, true) === null);
+$hadiRecord = $repo->findById((int)$hadiRecord['id']);
+check('hadi active sesudah rekonsiliasi race', $hadiRecord['status'] === 'active'
+    && empty($hadiRecord['operation_id']));
 
 $logs = (int)$conn->query("SELECT COUNT(*) FROM activity_logs WHERE module = 'teacher_email'")->fetch_row()[0];
 check('audit log tercatat', $logs >= 10);

@@ -12,10 +12,33 @@ final class ProviderMailbox
 
 final class ProviderException extends RuntimeException
 {
-    /** Kode internal: already_exists|password_policy|not_found|unavailable|provider_error|not_configured */
-    public function __construct(public string $errorCode, string $message)
-    {
+    /**
+     * Kode internal: already_exists|password_policy|not_found|unavailable|
+     * provider_error|not_configured|outcome_unknown.
+     *
+     * $outcomeUnknown = true berarti request mutasi mungkin sudah
+     * diproses provider tetapi responsnya tidak diterima (timeout sesudah
+     * terhubung, koneksi putus di tengah, HTTP 5xx pada mutasi). Hasilnya
+     * TIDAK boleh diperlakukan sebagai kegagalan pasti: operasi wajib
+     * masuk needs_reconciliation, bukan diulang membabi buta.
+     */
+    public function __construct(
+        public string $errorCode,
+        string $message,
+        public bool $outcomeUnknown = false
+    ) {
         parent::__construct($message);
+    }
+
+    public static function outcomeUnknown(string $action): self
+    {
+        return new self(
+            'outcome_unknown',
+            'Hasil ' . $action . ' di provider tidak diketahui (timeout/koneksi '
+            . 'terputus sesudah request terkirim). Operasi mungkin sudah '
+            . 'berhasil; jangan ulangi, admin wajib merekonsiliasi.',
+            true
+        );
     }
 }
 

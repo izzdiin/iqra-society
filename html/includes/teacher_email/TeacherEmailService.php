@@ -19,6 +19,13 @@ require_once __DIR__ . '/TeacherEmailRepository.php';
  *   needs_reconciliation dan admin merekonsiliasi lewat
  *   findMailboxByEmail tanpa membuat mailbox kedua.
  * - Klaim kedaluwarsa hanya diambil alih lewat rekonsiliasi admin.
+ * - Timeout/koneksi putus sesudah request mutasi terkirim = hasil tidak
+ *   pasti (outcome_unknown): masuk needs_reconciliation, tidak difinalisasi
+ *   gagal dan tidak diulang sebelum rekonsiliasi.
+ * - Hasil markApiSucceeded() wajib diperiksa: bila pencatatan hasil API
+ *   gagal, finalisasi tidak dilanjutkan.
+ * - Rekonsiliasi diklaim atomik satu admin (lease operation_id baru,
+ *   operation_status=reconciling); admin kedua ditolak.
  * - Reset hanya dapat disetujui admin bila pengajar benar-benar meminta
  *   (reset_requested_at/by terisi oleh pemilik mailbox).
  */
@@ -240,6 +247,55 @@ final class TeacherEmailService
     }
 
     /**
+     * Hasil operasi tidak pasti (timeout sesudah request terkirim):
+     * record masuk needs_reconciliation dengan operation_id dipertahankan.
+     * TIDAK difinalisasi ke status pemulihan, agar tidak ada retry yang
+     * berpotensi menggandakan operasi yang mungkin sudah berhasil.
+     */
+    private function unknownOutcome(
+        array $record,
+        array $from,
+        string $operationId,
+        ProviderException $e
+    ): string {
+        $id = (int)$record['id'];
+        $this->repo->markNeedsReconciliation(
+            $id, $from, $operationId, 'outcome_unknown',
+            substr($e->getMessage(), 0, 500)
+        );
+        $this->audit('UPDATE', 'Hasil operasi provider tidak diketahui, perlu rekonsiliasi: '
+            . $record['email_address'] . ' [op ' . $operationId . ']', $id);
+        return 'Hasil operasi di provider tidak diketahui (timeout/koneksi terputus). '
+            . 'Jangan ulangi operasi ini; admin akan merekonsiliasi status sebenarnya.';
+    }
+
+    /**
+     * Catat hasil API sukses dan PERIKSA hasilnya. Bila pencatatan gagal,
+     * finalisasi lokal tidak dilanjutkan seolah tercatat: record masuk
+     * needs_reconciliation dan pesan error dikembalikan (null = tercatat).
+     */
+    private function recordApiSuccess(
+        array $record,
+        array $from,
+        string $operationId,
+        ?string $providerUserId,
+        ?string $resultStatus
+    ): ?string {
+        $id = (int)$record['id'];
+        if ($this->repo->markApiSucceeded($id, $operationId, $providerUserId, $resultStatus)) {
+            return null;
+        }
+        $this->repo->markNeedsReconciliation(
+            $id, $from, $operationId, 'api_result_record_failed',
+            'API provider berhasil tetapi hasil operasi gagal dicatat; perlu rekonsiliasi admin.'
+        );
+        $this->audit('UPDATE', 'Hasil API sukses gagal dicatat, perlu rekonsiliasi: '
+            . $record['email_address'] . ' [op ' . $operationId . ']', $id);
+        return 'Operasi di provider berhasil tetapi pencatatan hasilnya gagal. '
+            . 'Admin akan merekonsiliasi; jangan ulangi operasi ini.';
+    }
+
+    /**
      * Pengajar menentukan password awal -> buat mailbox di provider.
      * Password hanya hidup di request ini.
      */
@@ -275,7 +331,9 @@ final class TeacherEmailService
         } catch (ProviderException $e) {
             return $this->handleProvisionFailure($record, $operationId, $e);
         }
-        $this->repo->markApiSucceeded($id, $operationId, $mailbox->providerUserId, $mailbox->status);
+        if ($err = $this->recordApiSuccess($record, ['provisioning'], $operationId, $mailbox->providerUserId, $mailbox->status)) {
+            return $err;
+        }
         return $this->finalize($record, ['provisioning'], 'active', $operationId, [
             'provider_user_id' => $mailbox->providerUserId,
             'provisioned_at' => 'NOW()',
@@ -286,6 +344,9 @@ final class TeacherEmailService
     private function handleProvisionFailure(array $record, string $operationId, ProviderException $e): string
     {
         $id = (int)$record['id'];
+        if ($e->outcomeUnknown) {
+            return $this->unknownOutcome($record, ['provisioning'], $operationId, $e);
+        }
         if ($e->errorCode === 'password_policy') {
             $this->failOperation($record, ['provisioning'], 'approved_waiting_password', $operationId, $e);
             return $e->getMessage();
@@ -418,11 +479,19 @@ final class TeacherEmailService
                 $newPassword
             );
         } catch (ProviderException $e) {
-            // Mailbox lama tetap ada; kembali menunggu password baru.
+            if ($e->outcomeUnknown) {
+                // Password mungkin sudah berubah: jangan langsung kembali
+                // menunggu password baru; rekonsiliasi admin yang membuka
+                // kembali jalur reset dengan aman.
+                return $this->unknownOutcome($record, ['resetting'], $operationId, $e);
+            }
+            // Kegagalan pasti: mailbox lama tetap ada, kembali menunggu.
             $this->failOperation($record, ['resetting'], 'reset_approved_waiting_password', $operationId, $e);
             return 'Reset password gagal: ' . $e->getMessage();
         }
-        $this->repo->markApiSucceeded($id, $operationId, (string)($record['provider_user_id'] ?? ''), 'active');
+        if ($err = $this->recordApiSuccess($record, ['resetting'], $operationId, (string)($record['provider_user_id'] ?? ''), 'active')) {
+            return $err;
+        }
         return $this->finalize($record, ['resetting'], 'active', $operationId, [
             'last_operation' => 'reset',
             'last_error_code' => null,
@@ -440,10 +509,15 @@ final class TeacherEmailService
         try {
             $this->provider()->suspendMailbox((string)($record['provider_user_id'] ?? ''), $record['email_address']);
         } catch (ProviderException $e) {
+            if ($e->outcomeUnknown) {
+                return $this->unknownOutcome($record, ['suspending'], $operationId, $e);
+            }
             $this->failOperation($record, ['suspending'], 'active', $operationId, $e);
             return 'Suspend gagal: ' . $e->getMessage();
         }
-        $this->repo->markApiSucceeded($id, $operationId, (string)($record['provider_user_id'] ?? ''), 'suspended');
+        if ($err = $this->recordApiSuccess($record, ['suspending'], $operationId, (string)($record['provider_user_id'] ?? ''), 'suspended')) {
+            return $err;
+        }
         return $this->finalize($record, ['suspending'], 'suspended', $operationId, [
             'suspended_at' => 'NOW()',
             'last_operation' => 'suspend',
@@ -464,10 +538,15 @@ final class TeacherEmailService
         try {
             $this->provider()->reactivateMailbox((string)($record['provider_user_id'] ?? ''), $record['email_address']);
         } catch (ProviderException $e) {
+            if ($e->outcomeUnknown) {
+                return $this->unknownOutcome($record, ['reactivating'], $operationId, $e);
+            }
             $this->failOperation($record, ['reactivating'], 'suspended', $operationId, $e);
             return 'Pengaktifan kembali gagal: ' . $e->getMessage();
         }
-        $this->repo->markApiSucceeded($id, $operationId, (string)($record['provider_user_id'] ?? ''), 'active');
+        if ($err = $this->recordApiSuccess($record, ['reactivating'], $operationId, (string)($record['provider_user_id'] ?? ''), 'active')) {
+            return $err;
+        }
         return $this->finalize($record, ['reactivating'], 'active', $operationId, [
             'suspended_at' => null,
             'last_operation' => 'reactivate',
@@ -503,22 +582,23 @@ final class TeacherEmailService
         if ($operationId === '' || $type === '') {
             return 'Record tidak mempunyai operation_id; pemeriksaan manual diperlukan.';
         }
-        // Ambil alih klaim: perpanjang masa berlaku atas nama admin.
-        $tookOver = $this->repo->updateWhere($id, [
-            'operation_actor_id' => $adminId,
-            'operation_claimed_at' => 'NOW()',
-            'operation_expires_at' => ['raw' => 'DATE_ADD(NOW(), INTERVAL 10 MINUTE)'],
-        ], 'operation_id = ?', 's', [$operationId]);
-        if (!$tookOver) {
-            // affected_rows bisa 0 bila nilai tidak berubah (detik yang sama);
-            // yang menentukan adalah operation_id masih milik record ini.
-            $check = $this->repo->findById($id);
-            if (!$check || (string)$check['operation_id'] !== $operationId) {
-                return 'Klaim operasi berubah; muat ulang halaman.';
-            }
+        // Klaim rekonsiliasi atomik satu admin: operation_id dirotasi ke
+        // lease baru. Admin kedua yang membaca record yang sama kalah di
+        // predikat operation_id lama; admin yang membaca sesudah klaim
+        // kalah di operation_status=reconciling yang belum kedaluwarsa.
+        $leaseId = self::newOperationId();
+        if (!$this->repo->claimReconciliation($id, $operationId, $leaseId, $adminId)) {
+            return 'Rekonsiliasi sedang dijalankan admin lain atau klaim operasi berubah; muat ulang halaman.';
         }
         $this->audit('UPDATE', 'Rekonsiliasi email resmi dimulai admin: ' . $fresh['email_address']
-            . ' [op ' . $operationId . ']', $id);
+            . ' [op ' . $operationId . ' -> lease ' . $leaseId . ']', $id);
+        $operationId = $leaseId;
+        // Jalur keluar tanpa finalisasi wajib melepas lease agar admin
+        // berikutnya (mis. dengan konfirmasi adopsi) dapat mengklaim.
+        $release = function (string $message) use ($id, $leaseId): string {
+            $this->repo->releaseReconciliationClaim($id, $leaseId);
+            return $message;
+        };
 
         $from = [$fresh['status']];
         $resultId = (string)($fresh['operation_result_provider_user_id'] ?? '');
@@ -526,7 +606,8 @@ final class TeacherEmailService
 
         if ($type === 'reset') {
             // Reset password tidak dapat diverifikasi dari provider.
-            if (($fresh['operation_status'] ?? '') === 'api_succeeded') {
+            if (!empty($fresh['operation_api_succeeded'])
+                || ($fresh['operation_status'] ?? '') === 'api_succeeded') {
                 return $this->finalize($fresh, $from, 'active', $operationId, [
                     'last_operation' => 'reset_reconciled',
                     'last_error_code' => null,
@@ -545,13 +626,13 @@ final class TeacherEmailService
                     . $fresh['email_address'] . ' [op ' . $operationId . ']', $id);
                 return null;
             }
-            return 'Rekonsiliasi gagal disimpan; coba lagi.';
+            return $release('Rekonsiliasi gagal disimpan; coba lagi.');
         }
 
         try {
             $found = $this->provider()->findMailboxByEmail($fresh['email_address']);
         } catch (ProviderException $e) {
-            return 'Pemeriksaan provider gagal: ' . $e->getMessage() . ' Record tetap perlu rekonsiliasi.';
+            return $release('Pemeriksaan provider gagal: ' . $e->getMessage() . ' Record tetap perlu rekonsiliasi.');
         }
 
         if ($type === 'create') {
@@ -566,14 +647,14 @@ final class TeacherEmailService
                         . $fresh['email_address'] . ' [op ' . $operationId . ']', $id);
                     return null;
                 }
-                return 'Rekonsiliasi gagal disimpan; coba lagi.';
+                return $release('Rekonsiliasi gagal disimpan; coba lagi.');
             }
             if ($knownId !== '' && $found->providerUserId !== $knownId) {
-                return 'Konflik identitas: ID provider ditemukan berbeda dari hasil operasi. Tetap diblokir untuk pemeriksaan manual.';
+                return $release('Konflik identitas: ID provider ditemukan berbeda dari hasil operasi. Tetap diblokir untuk pemeriksaan manual.');
             }
             if ($knownId === '' && !$confirmAdopt) {
-                return 'Mailbox ditemukan di provider tetapi kepemilikannya belum terverifikasi. '
-                    . 'Periksa manual di Admin Console, lalu rekonsiliasi dengan konfirmasi adopsi bila memang milik pengajar ini.';
+                return $release('Mailbox ditemukan di provider tetapi kepemilikannya belum terverifikasi. '
+                    . 'Periksa manual di Admin Console, lalu rekonsiliasi dengan konfirmasi adopsi bila memang milik pengajar ini.');
             }
             return $this->finalize($fresh, $from, 'active', $operationId, [
                 'provider_user_id' => $found->providerUserId,
@@ -585,10 +666,10 @@ final class TeacherEmailService
         }
 
         if ($found === null) {
-            return 'Mailbox tidak ditemukan di provider; tetap diblokir untuk pemeriksaan manual.';
+            return $release('Mailbox tidak ditemukan di provider; tetap diblokir untuk pemeriksaan manual.');
         }
         if ($knownId !== '' && $found->providerUserId !== $knownId) {
-            return 'Konflik identitas: ID provider ditemukan berbeda dari record. Tetap diblokir untuk pemeriksaan manual.';
+            return $release('Konflik identitas: ID provider ditemukan berbeda dari record. Tetap diblokir untuk pemeriksaan manual.');
         }
         if ($type === 'suspend') {
             $target = $found->status === 'suspended' ? 'suspended' : 'active';
@@ -608,7 +689,7 @@ final class TeacherEmailService
                 'last_error_message' => null,
             ], 'Reaktivasi email resmi direkonsiliasi ke ' . $target . ': ' . $fresh['email_address']);
         }
-        return 'Tipe operasi tidak dikenal; pemeriksaan manual diperlukan.';
+        return $release('Tipe operasi tidak dikenal; pemeriksaan manual diperlukan.');
     }
 
     /** @return array{0:string,1:string} givenName, familyName */

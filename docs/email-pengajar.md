@@ -82,10 +82,23 @@ cabut delegasi, lalu buat ulang.
   `suspending`, `reactivating`) **sebelum** API dipanggil. Operasi kedua
   ditolak selama klaim berjalan; finalisasi hanya oleh `operation_id` yang
   sama. Klaim berlaku 10 menit.
-- Hasil API sukses dicatat (`operation_status=api_succeeded` + ID/status
-  hasil) sebelum finalisasi lokal. Bila API sukses tetapi simpan lokal
-  gagal, record masuk `needs_reconciliation` dengan `operation_id` dan
-  error aman; mailbox tidak dibuat ulang.
+- Hasil API sukses dicatat (`operation_status=api_succeeded` +
+  `operation_api_succeeded=1` + ID/status hasil) sebelum finalisasi lokal,
+  dan hasil pencatatan itu **diperiksa**: bila `markApiSucceeded()` gagal,
+  finalisasi tidak dilanjutkan; record masuk `needs_reconciliation`
+  (`api_result_record_failed`). Bila API sukses tetapi simpan lokal gagal,
+  record juga masuk `needs_reconciliation` dengan `operation_id` dan error
+  aman; mailbox tidak dibuat ulang.
+- Timeout/koneksi putus **sesudah** request mutasi terkirim dan HTTP 5xx
+  pada mutasi adalah hasil tidak pasti (`outcome_unknown`): operasi
+  mungkin sudah berhasil di provider. Record masuk
+  `needs_reconciliation`, tidak difinalisasi gagal dan tidak boleh diulang
+  sebelum rekonsiliasi admin. Kegagalan sebelum request terkirim
+  (DNS/connect gagal) dan penolakan pasti provider (mis. kebijakan
+  password) tetap kegagalan pasti ke status pemulihan. Untuk reset yang
+  hasilnya tidak diketahui, rekonsiliasi mengembalikan pengajar ke
+  menunggu password baru; untuk create, adopsi mailbox yang ditemukan
+  tetap butuh konfirmasi manual admin.
 - Rekonsiliasi admin (halaman **Email Pengajar** → tombol **Rekonsiliasi**)
   memeriksa provider lewat `findMailboxByEmail`, mencocokkan email, ID
   provider, dan status suspended, lalu memfinalisasi lokal:
@@ -100,6 +113,13 @@ cabut delegasi, lalu buat ulang.
     verifikasi manual admin dan tercatat di audit log.
 - Klaim kedaluwarsa tidak diambil alih operasi normal; hanya rekonsiliasi
   admin yang boleh mengambil alih, dengan audit.
+- Rekonsiliasi sendiri diklaim atomik untuk satu admin: `operation_id`
+  dirotasi ke lease baru (`operation_status=reconciling`, 10 menit).
+  Admin kedua yang membaca record yang sama atau membaca sesudah klaim
+  ditolak; finalisasi hanya oleh pemilik lease. Lease yang dilepas tanpa
+  finalisasi (pemeriksaan provider gagal/konflik) kembali ke
+  `needs_reconciliation` dan langsung dapat diklaim ulang; lease
+  kedaluwarsa juga dapat diklaim ulang.
 - Reset password hanya dapat disetujui admin bila pengajar benar-benar
   meminta (`reset_requested_at/by` terisi pemilik mailbox). Admin tidak
   dapat memulai reset sepihak; penolakan/pembatalan membersihkan flag.
@@ -134,7 +154,9 @@ Butir bertanda NOT RUN memblokir aktivasi.
 - [ ] Tes otomatis lulus dan tercatat: unit, integrasi disposable
       (termasuk race klaim operasi, race pengajuan ganda, reset tanpa
       permintaan ditolak, role revocation, perlindungan DB pengujian,
-      API sukses + simpan lokal gagal → rekonsiliasi, klaim kedaluwarsa),
+      API sukses + simpan lokal gagal → rekonsiliasi, klaim kedaluwarsa,
+      timeout hasil tak pasti, markApiSucceeded gagal, race dua admin
+      rekonsiliasi),
       `php -l`, simulasi browser UI pengajar/admin.
 - [ ] **Uji mailbox Google sungguhan pada akun pilot — NOT RUN, memblokir
       aktivasi.** Wajib dibuktikan berurutan pada satu akun pilot:

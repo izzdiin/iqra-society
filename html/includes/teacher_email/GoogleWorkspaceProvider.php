@@ -35,9 +35,13 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
         if ($this->orgUnitPath !== '') {
             $body['orgUnitPath'] = $this->orgUnitPath;
         }
-        [$status, $data] = $this->api('POST', '/users', $body);
+        [$status, $data] = $this->api('POST', '/users', $body, true);
         if ($status === 200 || $status === 201) {
-            return new ProviderMailbox((string)($data['id'] ?? ''), (string)($data['primaryEmail'] ?? $emailAddress));
+            if (empty($data['id'])) {
+                // Mailbox mungkin terbuat tetapi ID tidak terbaca.
+                throw ProviderException::outcomeUnknown('membuat mailbox');
+            }
+            return new ProviderMailbox((string)$data['id'], (string)($data['primaryEmail'] ?? $emailAddress));
         }
         throw $this->mapError($status, $data, 'membuat mailbox');
     }
@@ -45,7 +49,7 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
     public function resetPassword(string $providerUserId, string $emailAddress, string $newPassword): void
     {
         $key = $providerUserId !== '' ? $providerUserId : $emailAddress;
-        [$status, $data] = $this->api('PATCH', '/users/' . rawurlencode($key), self::resetPayload($newPassword));
+        [$status, $data] = $this->api('PATCH', '/users/' . rawurlencode($key), self::resetPayload($newPassword), true);
         if ($status !== 200) {
             throw $this->mapError($status, $data, 'reset password');
         }
@@ -80,7 +84,7 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
     private function setSuspended(string $providerUserId, string $emailAddress, bool $suspended): void
     {
         $key = $providerUserId !== '' ? $providerUserId : $emailAddress;
-        [$status, $data] = $this->api('PATCH', '/users/' . rawurlencode($key), ['suspended' => $suspended]);
+        [$status, $data] = $this->api('PATCH', '/users/' . rawurlencode($key), ['suspended' => $suspended], true);
         if ($status !== 200) {
             throw $this->mapError($status, $data, $suspended ? 'suspend mailbox' : 'mengaktifkan mailbox');
         }
@@ -147,20 +151,72 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
             return new ProviderException('not_configured', 'Kredensial/delegasi Google ditolak saat ' . $action . ': ' . $safe);
         }
         if ($status === 0 || $status >= 500) {
+            // Hanya tercapai untuk operasi baca / kegagalan sebelum request
+            // mutasi terkirim; mutasi tak pasti ditangani api().
             return new ProviderException('unavailable', 'Google Workspace tidak terjangkau saat ' . $action . '.');
         }
         return new ProviderException('provider_error', 'Gagal ' . $action . ': ' . $safe);
     }
 
-    /** @return array{0:int,1:array} */
-    private function api(string $method, string $path, ?array $body = null): array
+    /**
+     * @return array{0:int,1:array}
+     * Untuk mutasi ($mutating), timeout/koneksi putus sesudah request
+     * terkirim dan HTTP 5xx adalah hasil TIDAK PASTI: dilempar sebagai
+     * outcome_unknown agar pemanggil masuk needs_reconciliation, bukan
+     * finalisasi gagal yang mengundang retry duplikat. Kegagalan sebelum
+     * request terkirim (DNS/connect gagal) adalah kegagalan pasti.
+     */
+    private function api(string $method, string $path, ?array $body = null, bool $mutating = false): array
     {
         $token = $this->accessToken();
         $headers = [
             'Authorization: Bearer ' . $token,
             'Content-Type: application/json',
         ];
-        return $this->http($method, self::API_BASE . $path, $headers, $body === null ? null : json_encode($body));
+        [$status, $data, $transport] = $this->http(
+            $method, self::API_BASE . $path, $headers,
+            $body === null ? null : json_encode($body)
+        );
+        if ($mutating && self::isOutcomeUnknown($status, $transport)) {
+            throw ProviderException::outcomeUnknown('operasi ' . strtolower($method) . ' mailbox');
+        }
+        return [$status, $data];
+    }
+
+    /**
+     * Klasifikasi hasil tak pasti untuk mutasi. $transport:
+     * 'not_sent' = request terbukti belum terkirim (DNS/connect gagal),
+     * 'unknown' = koneksi sudah terjalin lalu putus/timeout.
+     */
+    public static function isOutcomeUnknown(int $status, ?string $transport): bool
+    {
+        if ($transport === 'unknown') {
+            return true;
+        }
+        if ($transport === 'not_sent') {
+            return false;
+        }
+        // Respons HTTP diterima: 5xx pada mutasi bisa terjadi sesudah
+        // provider memproses request, jadi hasilnya tidak pasti.
+        return $status >= 500;
+    }
+
+    /** Klasifikasi error curl: request sudah mungkin terkirim atau belum. */
+    public static function curlTransport(int $errno, float $connectTime): ?string
+    {
+        if ($errno === 0) {
+            return null;
+        }
+        // 6 resolve host, 7 connect gagal, 35/60 TLS handshake gagal:
+        // request HTTP belum terkirim, kegagalan pasti.
+        if (in_array($errno, [6, 7, 35, 60], true) && $connectTime <= 0) {
+            return 'not_sent';
+        }
+        // Timeout (28) tanpa koneksi terjalin = belum terkirim.
+        if ($errno === 28 && $connectTime <= 0) {
+            return 'not_sent';
+        }
+        return 'unknown';
     }
 
     private function accessToken(): string
@@ -222,7 +278,7 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
         return $signingInput . '.' . rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
     }
 
-    /** @return array{0:int,1:array} status HTTP (0 = jaringan gagal) dan body JSON terdecode */
+    /** @return array{0:int,1:array,2:?string} status HTTP, body JSON, transport not_sent|unknown|null */
     private function http(string $method, string $url, array $headers, ?string $body): array
     {
         if (function_exists('curl_init')) {
@@ -240,12 +296,14 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
             }
             $raw = curl_exec($ch);
             $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $errno = curl_errno($ch);
+            $connectTime = (float)curl_getinfo($ch, CURLINFO_CONNECT_TIME);
             curl_close($ch);
             if ($raw === false) {
-                return [0, []];
+                return [0, [], self::curlTransport($errno, $connectTime)];
             }
             $data = json_decode((string)$raw, true);
-            return [$status, is_array($data) ? $data : []];
+            return [$status, is_array($data) ? $data : [], null];
         }
         $context = stream_context_create(['http' => [
             'method' => $method,
@@ -258,7 +316,8 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
         ]]);
         $raw = @file_get_contents($url, false, $context);
         if ($raw === false) {
-            return [0, []];
+            // Jalur stream tidak memberi bukti request belum terkirim.
+            return [0, [], 'unknown'];
         }
         $status = 0;
         foreach ($http_response_header ?? [] as $line) {
@@ -267,6 +326,6 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
             }
         }
         $data = json_decode($raw, true);
-        return [$status, is_array($data) ? $data : []];
+        return [$status, is_array($data) ? $data : [], null];
     }
 }

@@ -118,6 +118,30 @@ check('pesan policy kemungkinan mengandung nama/username', str_contains($policyM
 check('pesan policy saran minimal 12 karakter', str_contains($policyMsg, 'minimal 12 karakter'));
 check('pesan policy saran campuran karakter', str_contains($policyMsg, 'huruf besar, huruf kecil, angka, dan simbol'));
 
+// Klasifikasi timeout/hasil tak pasti (temuan audit 1 Jan 2027)
+check('curl connect gagal = belum terkirim', GoogleWorkspaceProvider::curlTransport(7, 0.0) === 'not_sent');
+check('curl DNS gagal = belum terkirim', GoogleWorkspaceProvider::curlTransport(6, 0.0) === 'not_sent');
+check('curl timeout sebelum connect = belum terkirim', GoogleWorkspaceProvider::curlTransport(28, 0.0) === 'not_sent');
+check('curl timeout sesudah connect = tidak pasti', GoogleWorkspaceProvider::curlTransport(28, 0.12) === 'unknown');
+check('curl recv error = tidak pasti', GoogleWorkspaceProvider::curlTransport(56, 0.12) === 'unknown');
+check('mutasi transport unknown = outcome unknown', GoogleWorkspaceProvider::isOutcomeUnknown(0, 'unknown') === true);
+check('mutasi belum terkirim = kegagalan pasti', GoogleWorkspaceProvider::isOutcomeUnknown(0, 'not_sent') === false);
+check('mutasi HTTP 500 = outcome unknown', GoogleWorkspaceProvider::isOutcomeUnknown(500, null) === true);
+check('mutasi HTTP 400 = kegagalan pasti', GoogleWorkspaceProvider::isOutcomeUnknown(400, null) === false);
+$unknownEx = ProviderException::outcomeUnknown('operasi uji');
+check('exception outcome_unknown berflag', $unknownEx->errorCode === 'outcome_unknown' && $unknownEx->outcomeUnknown === true);
+check('exception biasa tidak berflag unknown', (new ProviderException('unavailable', 'x'))->outcomeUnknown === false);
+$mockTimeout = new MockMailProvider();
+$mockTimeout->timeoutNextAfterApply = true;
+try {
+    $mockTimeout->createMailbox('timeout@iqrasociety.id', 'Timeout', '-', 'password-12345');
+    check('mock timeout melempar outcome_unknown', false);
+} catch (ProviderException $e) {
+    check('mock timeout melempar outcome_unknown', $e->outcomeUnknown === true);
+}
+check('mock timeout: mailbox terlanjur terbuat di provider',
+    $mockTimeout->findMailboxByEmail('timeout@iqrasociety.id') !== null);
+
 // ProviderFactory bawaan aman
 check('config bawaan fitur mati', TeacherEmailConfig::enabled() === false);
 check('config bawaan provider mock', TeacherEmailConfig::providerName() === 'mock');
