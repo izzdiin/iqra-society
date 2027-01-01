@@ -9,6 +9,8 @@ $pending_classes_badge = $pending_classes ?? $pending_notifications;
 $pending_konten_total = $pending_classes + $pending_activity + $pending_book + $pending_post;
 $pending_withdraw = 0;
 try { $pending_withdraw = (int)($conn->query("SELECT COUNT(id) FROM withdrawals WHERE status = 'requested'")->fetch_row()[0] ?? 0); } catch (Exception $e) {}
+$pending_teacher_email = 0;
+try { $pending_teacher_email = (int)($conn->query("SELECT COUNT(id) FROM teacher_email_accounts WHERE status = 'pending'")->fetch_row()[0] ?? 0); } catch (Exception $e) {}
 $current_page = basename($_SERVER['PHP_SELF']);
 
 $menus = [
@@ -50,6 +52,13 @@ $menus = [
         'url' => 'transaksi.php',
         'icon' => 'fa-solid fa-receipt',
         'super_only' => false
+    ],
+    [
+        'name' => 'Email Pengajar',
+        'url' => 'teacher_emails.php',
+        'icon' => 'fa-solid fa-envelope',
+        'badge' => $pending_teacher_email,
+        'super_only' => true
     ],
     [
         'name' => 'Kelola User',
