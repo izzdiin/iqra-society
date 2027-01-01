@@ -88,7 +88,14 @@ cabut delegasi, lalu buat ulang.
   finalisasi tidak dilanjutkan; record masuk `needs_reconciliation`
   (`api_result_record_failed`). Bila API sukses tetapi simpan lokal gagal,
   record juga masuk `needs_reconciliation` dengan `operation_id` dan error
-  aman; mailbox tidak dibuat ulang.
+  aman; mailbox tidak dibuat ulang. Kegagalan berbentuk
+  `mysqli_sql_exception` (mode STRICT) pada pencatatan hasil, finalisasi,
+  maupun penandaan hasil tidak pasti diperlakukan sama seperti hasil
+  `false`: ditangkap, record dimasukkan `needs_reconciliation` sebisa
+  mungkin beserta bukti API sukses, dan bila database benar-benar tidak
+  bisa ditulis pengguna menerima error aman yang menyebut `operation_id`
+  dan melarang pengulangan — bukan exception bocor dengan status
+  tertinggal operasi berjalan tanpa penjelasan.
 - Timeout/koneksi putus **sesudah** request mutasi terkirim dan HTTP 5xx
   pada mutasi adalah hasil tidak pasti (`outcome_unknown`): operasi
   mungkin sudah berhasil di provider. Record masuk

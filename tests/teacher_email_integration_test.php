@@ -376,10 +376,11 @@ check('reaktivasi terbukti di provider -> active', $record['status'] === 'active
 $repo->simulateMarkApiSucceededFailureOnce = true;
 $err = $service->provision($gitaRecord, $gita, 'password-gita-123');
 $gitaRecord = $repo->findById((int)$gitaRecord['id']);
-check('markApiSucceeded gagal create -> needs_reconciliation, tidak active',
+check('markApiSucceeded gagal create -> needs_reconciliation, tidak active, bukti API tercatat di pemulihan',
     $err !== null && $gitaRecord['status'] === 'needs_reconciliation'
     && $gitaRecord['last_error_code'] === 'api_result_record_failed'
-    && (int)$gitaRecord['operation_api_succeeded'] === 0
+    && (int)$gitaRecord['operation_api_succeeded'] === 1
+    && !empty($gitaRecord['operation_result_provider_user_id'])
     && !empty($gitaRecord['operation_id']));
 check('rekonsiliasi markApiSucceeded gagal dengan konfirmasi adopsi',
     $service->reconcile($gitaRecord, 3, true) === null);
@@ -430,6 +431,102 @@ check('rekonsiliasi sesudah lease dilepas berhasil',
 $hadiRecord = $repo->findById((int)$hadiRecord['id']);
 check('hadi active sesudah rekonsiliasi race', $hadiRecord['status'] === 'active'
     && empty($hadiRecord['operation_id']));
+
+
+// --- SQL exception sesudah API sukses (bukan hanya return false) ---
+// Fault injection repository melempar mysqli_sql_exception sungguhan pada
+// query pencatatan/finalisasi; exception tidak boleh bocor keluar service.
+
+// 4a. Create: markApiSucceeded melempar exception sesudah mailbox terbuat.
+[$ivan, $ivanRecord] = makeTeacher($conn, $service, $repo, 'Ivan Hartono', 'ivan', 'ivan.hartono');
+$repo->simulateMarkApiSucceededExceptionOnce = true;
+$err = $service->provision($ivanRecord, $ivan, 'password-ivan-123');
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+check('SQL exception markApiSucceeded create -> needs_reconciliation, exception tidak bocor',
+    $err !== null && str_contains($err, 'jangan ulangi')
+    && $ivanRecord['status'] === 'needs_reconciliation'
+    && $ivanRecord['last_error_code'] === 'api_result_record_failed'
+    && !empty($ivanRecord['operation_id']));
+check('bukti API sukses ikut tercatat pada pemulihan exception',
+    (int)$ivanRecord['operation_api_succeeded'] === 1
+    && !empty($ivanRecord['operation_result_provider_user_id'])
+    && $mock->findMailboxByEmail('ivan.hartono@iqrasociety.id') !== null);
+$err = $service->provision($ivanRecord, $ivan, 'password-ivan-123');
+check('retry create sesudah SQL exception ditolak', $err !== null);
+check('rekonsiliasi create exception tanpa konfirmasi adopsi (bukti ID cocok)',
+    $service->reconcile($ivanRecord, 3, false) === null);
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+check('ivan active sesudah rekonsiliasi exception', $ivanRecord['status'] === 'active'
+    && empty($ivanRecord['operation_id']));
+
+// 4b. Suspend: completeOperation (finalize) melempar exception.
+$repo->simulateCompleteExceptionOnce = true;
+$err = $service->suspend($ivanRecord, 3);
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+check('SQL exception finalize suspend -> needs_reconciliation, exception tidak bocor',
+    $err !== null && str_contains($err, 'jangan ulangi')
+    && $ivanRecord['status'] === 'needs_reconciliation'
+    && $ivanRecord['last_error_code'] === 'local_save_failed'
+    && (int)$ivanRecord['operation_api_succeeded'] === 1
+    && !empty($ivanRecord['operation_id']));
+check('rekonsiliasi finalize exception mengikuti provider',
+    $service->reconcile($ivanRecord, 3) === null);
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+check('ivan suspended sesudah rekonsiliasi finalize exception',
+    $ivanRecord['status'] === 'suspended' && empty($ivanRecord['operation_id']));
+check('ivan diaktifkan lagi', $service->reactivate($ivanRecord, 3) === null);
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+
+// 4c. Reset timeout + penandaan unknownOutcome melempar exception:
+// error aman, status tertinggal resetting dengan operation_id, lalu
+// rekonsiliasi sesudah klaim kedaluwarsa membuka jalur aman.
+check('ivan mengajukan reset untuk uji exception', $service->requestReset($ivanRecord, (int)$ivan['id']) === null);
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+check('admin menyetujui reset uji exception', $service->approveReset($ivanRecord, 3) === null);
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+$mock->timeoutNextAfterApply = true;
+$repo->simulateNeedsReconciliationExceptionOnce = true;
+$err = $service->resetPassword($ivanRecord, (int)$ivan['id'], 'password-ivan-baru-123');
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+check('SQL exception unknownOutcome reset -> error aman sebut operation_id, exception tidak bocor',
+    $err !== null && str_contains($err, 'Jangan ulangi')
+    && str_contains($err, (string)$ivanRecord['operation_id'])
+    && $ivanRecord['status'] === 'resetting'
+    && !empty($ivanRecord['operation_id']));
+$err = $service->resetPassword($ivanRecord, (int)$ivan['id'], 'password-ivan-lain-123');
+check('retry reset saat klaim exception belum direkonsiliasi ditolak', $err !== null);
+$conn->query("UPDATE teacher_email_accounts SET operation_expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE id = " . (int)$ivanRecord['id']);
+check('rekonsiliasi klaim resetting kedaluwarsa sesudah exception',
+    $service->reconcile($repo->findById((int)$ivanRecord['id']), 3) === null);
+$ivanRecord = $repo->findById((int)$ivanRecord['id']);
+check('sesudah rekonsiliasi exception kembali menunggu password baru',
+    $ivanRecord['status'] === 'reset_approved_waiting_password' && empty($ivanRecord['operation_id']));
+check('reset ulang sesudah rekonsiliasi exception berhasil',
+    $service->resetPassword($ivanRecord, (int)$ivan['id'], 'password-ivan-final-123') === null);
+
+// 4d. Kegagalan ganda create: markApiSucceeded exception DAN penandaan
+// rekonsiliasi exception (DB benar-benar tidak bisa ditulis): error aman
+// menyebut operation_id, tidak mengklaim gagal pasti, tidak bocor.
+[$joko, $jokoRecord] = makeTeacher($conn, $service, $repo, 'Joko Prasetyo', 'joko', 'joko.prasetyo');
+$repo->simulateMarkApiSucceededExceptionOnce = true;
+$repo->simulateNeedsReconciliationExceptionOnce = true;
+$err = $service->provision($jokoRecord, $joko, 'password-joko-123');
+$jokoRecord = $repo->findById((int)$jokoRecord['id']);
+check('SQL exception ganda create -> error aman operation_id, status provisioning tertinggal',
+    $err !== null && str_contains($err, 'Jangan ulangi')
+    && str_contains($err, (string)$jokoRecord['operation_id'])
+    && $jokoRecord['status'] === 'provisioning'
+    && (int)$jokoRecord['operation_api_succeeded'] === 0
+    && $mock->findMailboxByEmail('joko.prasetyo@iqrasociety.id') !== null);
+$conn->query("UPDATE teacher_email_accounts SET operation_expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE id = " . (int)$jokoRecord['id']);
+$err = $service->reconcile($repo->findById((int)$jokoRecord['id']), 3, false);
+check('rekonsiliasi exception ganda tanpa konfirmasi adopsi diblokir (bukti ID tidak tercatat)',
+    $err !== null);
+check('rekonsiliasi exception ganda dengan konfirmasi adopsi aktif',
+    $service->reconcile($repo->findById((int)$jokoRecord['id']), 3, true) === null);
+$jokoRecord = $repo->findById((int)$jokoRecord['id']);
+check('joko active sesudah rekonsiliasi exception ganda',
+    $jokoRecord['status'] === 'active' && empty($jokoRecord['operation_id']));
 
 $logs = (int)$conn->query("SELECT COUNT(*) FROM activity_logs WHERE module = 'teacher_email'")->fetch_row()[0];
 check('audit log tercatat', $logs >= 10);

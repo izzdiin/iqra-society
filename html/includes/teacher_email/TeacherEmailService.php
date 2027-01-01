@@ -24,6 +24,14 @@ require_once __DIR__ . '/TeacherEmailRepository.php';
  *   gagal dan tidak diulang sebelum rekonsiliasi.
  * - Hasil markApiSucceeded() wajib diperiksa: bila pencatatan hasil API
  *   gagal, finalisasi tidak dilanjutkan.
+ * - Kegagalan pencatatan/finalisasi berbentuk mysqli_sql_exception
+ *   (mysqli STRICT) diperlakukan sama seperti hasil false: ditangkap di
+ *   recordApiSuccess()/finalize()/unknownOutcome(), record dimasukkan
+ *   needs_reconciliation sebisa mungkin beserta bukti API sukses, dan
+ *   bila DB benar-benar tidak bisa ditulis dikembalikan error aman
+ *   (hasil provider mungkin sukses, jangan ulangi, operation_id disebut)
+ *   alih-alih exception bocor dan status tertinggal operasi berjalan
+ *   tanpa penjelasan.
  * - Rekonsiliasi diklaim atomik satu admin (lease operation_id baru,
  *   operation_status=reconciling); admin kedua ditolak.
  * - Reset hanya dapat disetujui admin bila pengajar benar-benar meminta
@@ -67,8 +75,14 @@ final class TeacherEmailService
 
     private function audit(string $action, string $desc, ?int $targetId): void
     {
-        if (function_exists('log_activity')) {
+        if (!function_exists('log_activity')) {
+            return;
+        }
+        try {
             log_activity($action, 'teacher_email', $desc, $targetId);
+        } catch (mysqli_sql_exception $e) {
+            // Audit gagal (mis. DB bermasalah sesudah API sukses) tidak boleh
+            // menggagalkan jalur pemulihan operasi provider.
         }
     }
 
@@ -202,9 +216,64 @@ final class TeacherEmailService
     }
 
     /**
-     * Finalisasi sesudah API sukses. Bila simpan lokal gagal, record masuk
-     * needs_reconciliation (operation_id dipertahankan) dan pesan error
-     * dikembalikan; mailbox provider TIDAK dibuat ulang.
+     * Masukkan record ke needs_reconciliation sebisa mungkin.
+     * Kegagalan berbentuk false MAUPUN mysqli_sql_exception sama-sama
+     * ditangkap; false = DB benar-benar tidak bisa ditulis saat ini.
+     */
+    private function tryMarkNeedsReconciliation(
+        array $record,
+        array $from,
+        string $operationId,
+        string $errorCode,
+        string $errorMessage,
+        array $fields = []
+    ): bool {
+        try {
+            return $this->repo->markNeedsReconciliation(
+                (int)$record['id'], $from, $operationId, $errorCode, $errorMessage, $fields
+            );
+        } catch (mysqli_sql_exception $e) {
+            return false;
+        }
+    }
+
+    /** completeOperation yang aman dari mysqli_sql_exception. */
+    private function tryCompleteOperation(
+        array $record,
+        array $from,
+        string $toStatus,
+        string $operationId,
+        array $fields = []
+    ): bool {
+        try {
+            return $this->repo->completeOperation(
+                (int)$record['id'], $from, $toStatus, $operationId, $fields
+            );
+        } catch (mysqli_sql_exception $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Pesan aman bila bahkan pencatatan needs_reconciliation gagal:
+     * hasil provider mungkin/sudah sukses, status lokal bisa tertinggal
+     * operasi berjalan, dan operasi TIDAK boleh diulang. operation_id
+     * disebut agar admin dapat merekonsiliasi (sesudah klaim kedaluwarsa
+     * atau pemeriksaan manual) tanpa menebak.
+     */
+    private function unrecordedOutcomeMessage(string $operationId): string
+    {
+        return 'Operasi di provider mungkin sudah berhasil, tetapi pencatatan lokal '
+            . 'dan penandaan rekonsiliasi gagal (database bermasalah). Status lokal '
+            . 'mungkin masih menunjukkan operasi berjalan. Jangan ulangi operasi ini; '
+            . 'admin akan merekonsiliasi dengan operation_id ' . $operationId . '.';
+    }
+
+    /**
+     * Finalisasi sesudah API sukses. Bila simpan lokal gagal (false atau
+     * mysqli_sql_exception), record masuk needs_reconciliation
+     * (operation_id dipertahankan) dan pesan error dikembalikan; mailbox
+     * provider TIDAK dibuat ulang.
      */
     private function finalize(
         array $record,
@@ -215,12 +284,12 @@ final class TeacherEmailService
         string $successAudit
     ): ?string {
         $id = (int)$record['id'];
-        if ($this->repo->completeOperation($id, $from, $toStatus, $operationId, $fields)) {
+        if ($this->tryCompleteOperation($record, $from, $toStatus, $operationId, $fields)) {
             $this->audit('UPDATE', $successAudit . ' [op ' . $operationId . ']', $id);
             return null;
         }
-        $this->repo->markNeedsReconciliation(
-            $id,
+        $recovered = $this->tryMarkNeedsReconciliation(
+            $record,
             $from,
             $operationId,
             'local_save_failed',
@@ -228,10 +297,19 @@ final class TeacherEmailService
         );
         $this->audit('UPDATE', 'Operasi provider berhasil tetapi simpan lokal gagal, perlu rekonsiliasi: '
             . $record['email_address'] . ' [op ' . $operationId . ']', $id);
+        if (!$recovered) {
+            return $this->unrecordedOutcomeMessage($operationId);
+        }
         return 'Operasi di provider berhasil tetapi pencatatan lokal gagal. Admin akan merekonsiliasi; jangan ulangi operasi ini.';
     }
 
-    /** Kegagalan API: lepas klaim ke status pemulihan, hanya oleh operation_id sendiri. */
+    /**
+     * Kegagalan API yang pasti: lepas klaim ke status pemulihan, hanya
+     * oleh operation_id sendiri. Bila pelepasan gagal/melempar exception,
+     * record dimasukkan needs_reconciliation sebisa mungkin agar tidak
+     * tertinggal operasi berjalan tanpa jalur pemulihan.
+     * Mengembalikan true bila klaim benar-benar terlepas ke $toStatus.
+     */
     private function failOperation(
         array $record,
         array $from,
@@ -239,11 +317,21 @@ final class TeacherEmailService
         string $operationId,
         ProviderException $e,
         array $fields = []
-    ): void {
-        $this->repo->completeOperation((int)$record['id'], $from, $toStatus, $operationId, array_merge($fields, [
+    ): bool {
+        if ($this->tryCompleteOperation($record, $from, $toStatus, $operationId, array_merge($fields, [
             'last_error_code' => $e->errorCode,
             'last_error_message' => substr($e->getMessage(), 0, 500),
-        ]));
+        ]))) {
+            return true;
+        }
+        $this->tryMarkNeedsReconciliation(
+            $record, $from, $operationId, 'local_save_failed',
+            'Operasi provider gagal (' . $e->errorCode . ') tetapi pelepasan klaim lokal gagal; '
+            . 'perlu rekonsiliasi admin.'
+        );
+        $this->audit('UPDATE', 'Pelepasan klaim operasi gagal, perlu rekonsiliasi: '
+            . $record['email_address'] . ' [op ' . $operationId . ']', (int)$record['id']);
+        return false;
     }
 
     /**
@@ -251,6 +339,7 @@ final class TeacherEmailService
      * record masuk needs_reconciliation dengan operation_id dipertahankan.
      * TIDAK difinalisasi ke status pemulihan, agar tidak ada retry yang
      * berpotensi menggandakan operasi yang mungkin sudah berhasil.
+     * mysqli_sql_exception pada penandaan itu sendiri juga ditangkap.
      */
     private function unknownOutcome(
         array $record,
@@ -259,20 +348,26 @@ final class TeacherEmailService
         ProviderException $e
     ): string {
         $id = (int)$record['id'];
-        $this->repo->markNeedsReconciliation(
-            $id, $from, $operationId, 'outcome_unknown',
+        $recovered = $this->tryMarkNeedsReconciliation(
+            $record, $from, $operationId, 'outcome_unknown',
             substr($e->getMessage(), 0, 500)
         );
         $this->audit('UPDATE', 'Hasil operasi provider tidak diketahui, perlu rekonsiliasi: '
             . $record['email_address'] . ' [op ' . $operationId . ']', $id);
+        if (!$recovered) {
+            return $this->unrecordedOutcomeMessage($operationId);
+        }
         return 'Hasil operasi di provider tidak diketahui (timeout/koneksi terputus). '
             . 'Jangan ulangi operasi ini; admin akan merekonsiliasi status sebenarnya.';
     }
 
     /**
-     * Catat hasil API sukses dan PERIKSA hasilnya. Bila pencatatan gagal,
-     * finalisasi lokal tidak dilanjutkan seolah tercatat: record masuk
-     * needs_reconciliation dan pesan error dikembalikan (null = tercatat).
+     * Catat hasil API sukses dan PERIKSA hasilnya, termasuk kegagalan
+     * berbentuk mysqli_sql_exception. Bila pencatatan gagal, finalisasi
+     * lokal tidak dilanjutkan seolah tercatat: record masuk
+     * needs_reconciliation beserta bukti API sukses dari respons provider
+     * (operation_api_succeeded + result id/status) dan pesan error
+     * dikembalikan (null = tercatat).
      */
     private function recordApiSuccess(
         array $record,
@@ -282,15 +377,28 @@ final class TeacherEmailService
         ?string $resultStatus
     ): ?string {
         $id = (int)$record['id'];
-        if ($this->repo->markApiSucceeded($id, $operationId, $providerUserId, $resultStatus)) {
+        try {
+            $recorded = $this->repo->markApiSucceeded($id, $operationId, $providerUserId, $resultStatus);
+        } catch (mysqli_sql_exception $e) {
+            $recorded = false;
+        }
+        if ($recorded) {
             return null;
         }
-        $this->repo->markNeedsReconciliation(
-            $id, $from, $operationId, 'api_result_record_failed',
-            'API provider berhasil tetapi hasil operasi gagal dicatat; perlu rekonsiliasi admin.'
+        $recovered = $this->tryMarkNeedsReconciliation(
+            $record, $from, $operationId, 'api_result_record_failed',
+            'API provider berhasil tetapi hasil operasi gagal dicatat; perlu rekonsiliasi admin.',
+            [
+                'operation_api_succeeded' => 1,
+                'operation_result_provider_user_id' => $providerUserId,
+                'operation_result_status' => $resultStatus,
+            ]
         );
         $this->audit('UPDATE', 'Hasil API sukses gagal dicatat, perlu rekonsiliasi: '
             . $record['email_address'] . ' [op ' . $operationId . ']', $id);
+        if (!$recovered) {
+            return $this->unrecordedOutcomeMessage($operationId);
+        }
         return 'Operasi di provider berhasil tetapi pencatatan hasilnya gagal. '
             . 'Admin akan merekonsiliasi; jangan ulangi operasi ini.';
     }
@@ -348,14 +456,16 @@ final class TeacherEmailService
             return $this->unknownOutcome($record, ['provisioning'], $operationId, $e);
         }
         if ($e->errorCode === 'password_policy') {
-            $this->failOperation($record, ['provisioning'], 'approved_waiting_password', $operationId, $e);
+            if (!$this->failOperation($record, ['provisioning'], 'approved_waiting_password', $operationId, $e)) {
+                return $this->unrecordedOutcomeMessage($operationId);
+            }
             return $e->getMessage();
         }
         if ($e->errorCode === 'already_exists') {
             // Mailbox mungkin sudah terbuat (respons hilang) atau milik pihak
             // lain. Jangan adopsi otomatis: rekonsiliasi admin yang memutuskan.
-            $this->repo->markNeedsReconciliation(
-                $id,
+            $recovered = $this->tryMarkNeedsReconciliation(
+                $record,
                 ['provisioning'],
                 $operationId,
                 'provider_account_conflict',
@@ -363,11 +473,17 @@ final class TeacherEmailService
             );
             $this->audit('UPDATE', 'Konflik akun provider email resmi: ' . $record['email_address']
                 . ' [op ' . $operationId . ']', $id);
+            if (!$recovered) {
+                return $this->unrecordedOutcomeMessage($operationId);
+            }
             return 'Alamat ini sudah terdaftar di provider. Admin akan memeriksa dan menghubungkannya.';
         }
-        $this->failOperation($record, ['provisioning'], 'provisioning_failed', $operationId, $e);
+        $released = $this->failOperation($record, ['provisioning'], 'provisioning_failed', $operationId, $e);
         $this->audit('UPDATE', 'Provisioning email resmi gagal (' . $e->errorCode . '): '
             . $record['email_address'] . ' [op ' . $operationId . ']', $id);
+        if (!$released) {
+            return $this->unrecordedOutcomeMessage($operationId);
+        }
         return 'Pembuatan mailbox gagal: ' . $e->getMessage() . ' Silakan coba lagi.';
     }
 
@@ -486,7 +602,9 @@ final class TeacherEmailService
                 return $this->unknownOutcome($record, ['resetting'], $operationId, $e);
             }
             // Kegagalan pasti: mailbox lama tetap ada, kembali menunggu.
-            $this->failOperation($record, ['resetting'], 'reset_approved_waiting_password', $operationId, $e);
+            if (!$this->failOperation($record, ['resetting'], 'reset_approved_waiting_password', $operationId, $e)) {
+                return $this->unrecordedOutcomeMessage($operationId);
+            }
             return 'Reset password gagal: ' . $e->getMessage();
         }
         if ($err = $this->recordApiSuccess($record, ['resetting'], $operationId, (string)($record['provider_user_id'] ?? ''), 'active')) {
@@ -512,7 +630,9 @@ final class TeacherEmailService
             if ($e->outcomeUnknown) {
                 return $this->unknownOutcome($record, ['suspending'], $operationId, $e);
             }
-            $this->failOperation($record, ['suspending'], 'active', $operationId, $e);
+            if (!$this->failOperation($record, ['suspending'], 'active', $operationId, $e)) {
+                return $this->unrecordedOutcomeMessage($operationId);
+            }
             return 'Suspend gagal: ' . $e->getMessage();
         }
         if ($err = $this->recordApiSuccess($record, ['suspending'], $operationId, (string)($record['provider_user_id'] ?? ''), 'suspended')) {
@@ -541,7 +661,9 @@ final class TeacherEmailService
             if ($e->outcomeUnknown) {
                 return $this->unknownOutcome($record, ['reactivating'], $operationId, $e);
             }
-            $this->failOperation($record, ['reactivating'], 'suspended', $operationId, $e);
+            if (!$this->failOperation($record, ['reactivating'], 'suspended', $operationId, $e)) {
+                return $this->unrecordedOutcomeMessage($operationId);
+            }
             return 'Pengaktifan kembali gagal: ' . $e->getMessage();
         }
         if ($err = $this->recordApiSuccess($record, ['reactivating'], $operationId, (string)($record['provider_user_id'] ?? ''), 'active')) {
@@ -587,7 +709,12 @@ final class TeacherEmailService
         // predikat operation_id lama; admin yang membaca sesudah klaim
         // kalah di operation_status=reconciling yang belum kedaluwarsa.
         $leaseId = self::newOperationId();
-        if (!$this->repo->claimReconciliation($id, $operationId, $leaseId, $adminId)) {
+        try {
+            $claimed = $this->repo->claimReconciliation($id, $operationId, $leaseId, $adminId);
+        } catch (mysqli_sql_exception $e) {
+            return 'Klaim rekonsiliasi gagal disimpan (database bermasalah); coba lagi.';
+        }
+        if (!$claimed) {
             return 'Rekonsiliasi sedang dijalankan admin lain atau klaim operasi berubah; muat ulang halaman.';
         }
         $this->audit('UPDATE', 'Rekonsiliasi email resmi dimulai admin: ' . $fresh['email_address']
@@ -596,7 +723,11 @@ final class TeacherEmailService
         // Jalur keluar tanpa finalisasi wajib melepas lease agar admin
         // berikutnya (mis. dengan konfirmasi adopsi) dapat mengklaim.
         $release = function (string $message) use ($id, $leaseId): string {
-            $this->repo->releaseReconciliationClaim($id, $leaseId);
+            try {
+                $this->repo->releaseReconciliationClaim($id, $leaseId);
+            } catch (mysqli_sql_exception $e) {
+                // Lease akan kedaluwarsa sendiri; pesan asal tetap disampaikan.
+            }
             return $message;
         };
 
@@ -617,7 +748,7 @@ final class TeacherEmailService
             // Hasil tidak diketahui: password mungkin sudah berubah.
             // Kembalikan ke menunggu password baru agar pengajar mengulang
             // dengan password yang ia tentukan sendiri.
-            if ($this->repo->completeOperation($id, $from, 'reset_approved_waiting_password', $operationId, [
+            if ($this->tryCompleteOperation($fresh, $from, 'reset_approved_waiting_password', $operationId, [
                 'last_operation' => 'reset_reconciled_unknown',
                 'last_error_code' => 'reset_outcome_unknown',
                 'last_error_message' => 'Hasil reset sebelumnya tidak diketahui; pengajar diminta menentukan password baru lagi.',
@@ -638,7 +769,7 @@ final class TeacherEmailService
         if ($type === 'create') {
             if ($found === null) {
                 // Mailbox terbukti belum ada: aman dicoba lagi oleh pengajar.
-                if ($this->repo->completeOperation($id, $from, 'provisioning_failed', $operationId, [
+                if ($this->tryCompleteOperation($fresh, $from, 'provisioning_failed', $operationId, [
                     'last_operation' => 'create_reconciled_not_found',
                     'last_error_code' => 'provider_not_found',
                     'last_error_message' => 'Mailbox belum ada di provider; pengajar dapat mencoba lagi.',

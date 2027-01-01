@@ -21,7 +21,29 @@ final class TeacherEmailRepository
     /** Kait simulasi kegagalan markApiSucceeded untuk tes. */
     public bool $simulateMarkApiSucceededFailureOnce = false;
 
+    /**
+     * Kait fault injection tes: query pencatatan/finalisasi benar-benar
+     * melempar mysqli_sql_exception (bukan mengembalikan false), meniru
+     * mysqli_report STRICT saat koneksi/DB bermasalah sesudah API sukses.
+     * Hanya berfungsi bila TEACHER_EMAIL_TEST_MODE === true.
+     */
+    public bool $simulateMarkApiSucceededExceptionOnce = false;
+    public bool $simulateCompleteExceptionOnce = false;
+    public bool $simulateNeedsReconciliationExceptionOnce = false;
+
     public function __construct(private mysqli $conn) {}
+
+    private function testMode(): bool
+    {
+        return defined('TEACHER_EMAIL_TEST_MODE') && TEACHER_EMAIL_TEST_MODE === true;
+    }
+
+    private function throwSimulatedSqlException(string $where): void
+    {
+        throw new mysqli_sql_exception(
+            'Simulasi SQL exception tes pada ' . $where . ': koneksi database terputus'
+        );
+    }
 
     public function tableExists(): bool
     {
@@ -217,8 +239,11 @@ final class TeacherEmailRepository
     /** Catat hasil API sukses sebelum finalisasi lokal. */
     public function markApiSucceeded(int $id, string $operationId, ?string $providerUserId, ?string $resultStatus): bool
     {
-        if ($this->simulateMarkApiSucceededFailureOnce
-            && defined('TEACHER_EMAIL_TEST_MODE') && TEACHER_EMAIL_TEST_MODE === true) {
+        if ($this->simulateMarkApiSucceededExceptionOnce && $this->testMode()) {
+            $this->simulateMarkApiSucceededExceptionOnce = false;
+            $this->throwSimulatedSqlException('markApiSucceeded');
+        }
+        if ($this->simulateMarkApiSucceededFailureOnce && $this->testMode()) {
             $this->simulateMarkApiSucceededFailureOnce = false;
             return false;
         }
@@ -257,8 +282,11 @@ final class TeacherEmailRepository
         string $operationId,
         array $fields = []
     ): bool {
-        if ($this->simulateCompleteFailureOnce
-            && defined('TEACHER_EMAIL_TEST_MODE') && TEACHER_EMAIL_TEST_MODE === true) {
+        if ($this->simulateCompleteExceptionOnce && $this->testMode()) {
+            $this->simulateCompleteExceptionOnce = false;
+            $this->throwSimulatedSqlException('completeOperation');
+        }
+        if ($this->simulateCompleteFailureOnce && $this->testMode()) {
             $this->simulateCompleteFailureOnce = false;
             return false;
         }
@@ -273,22 +301,32 @@ final class TeacherEmailRepository
         );
     }
 
-    /** Tandai perlu rekonsiliasi; operation_id dipertahankan. */
+    /**
+     * Tandai perlu rekonsiliasi; operation_id dipertahankan.
+     * $fields opsional: bukti hasil API (operation_api_succeeded, result
+     * provider id/status) yang belum sempat tercatat karena query
+     * pencatatan sebelumnya gagal/melempar exception.
+     */
     public function markNeedsReconciliation(
         int $id,
         array $from,
         string $operationId,
         string $errorCode,
-        string $errorMessage
+        string $errorMessage,
+        array $fields = []
     ): bool {
-        return $this->transition($id, $from, 'needs_reconciliation', [
+        if ($this->simulateNeedsReconciliationExceptionOnce && $this->testMode()) {
+            $this->simulateNeedsReconciliationExceptionOnce = false;
+            $this->throwSimulatedSqlException('markNeedsReconciliation');
+        }
+        return $this->transition($id, $from, 'needs_reconciliation', array_merge([
             // Hasil API yang sudah tercatat sukses tidak ditimpa: rekonsiliasi
             // reset membutuhkannya untuk membedakan sukses vs tidak diketahui.
             'operation_status' => ['raw' => "CASE WHEN operation_status = 'api_succeeded' "
                 . "THEN operation_status ELSE 'needs_reconciliation' END"],
             'last_error_code' => $errorCode,
             'last_error_message' => substr($errorMessage, 0, 500),
-        ], 'operation_id = ?', 's', [$operationId]);
+        ], $fields), 'operation_id = ?', 's', [$operationId]);
     }
 
     /**
