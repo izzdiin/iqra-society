@@ -31,15 +31,7 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
 
     public function createMailbox(string $emailAddress, string $givenName, string $familyName, string $initialPassword): ProviderMailbox
     {
-        $body = [
-            'primaryEmail' => $emailAddress,
-            'name' => [
-                'givenName' => $givenName !== '' ? $givenName : $emailAddress,
-                'familyName' => $familyName !== '' ? $familyName : '-',
-            ],
-            'password' => $initialPassword,
-            'changePasswordAtNextLogin' => true,
-        ];
+        $body = self::createPayload($emailAddress, $givenName, $familyName, $initialPassword);
         if ($this->orgUnitPath !== '') {
             $body['orgUnitPath'] = $this->orgUnitPath;
         }
@@ -53,10 +45,7 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
     public function resetPassword(string $providerUserId, string $emailAddress, string $newPassword): void
     {
         $key = $providerUserId !== '' ? $providerUserId : $emailAddress;
-        [$status, $data] = $this->api('PATCH', '/users/' . rawurlencode($key), [
-            'password' => $newPassword,
-            'changePasswordAtNextLogin' => true,
-        ]);
+        [$status, $data] = $this->api('PATCH', '/users/' . rawurlencode($key), self::resetPayload($newPassword));
         if ($status !== 200) {
             throw $this->mapError($status, $data, 'reset password');
         }
@@ -97,6 +86,49 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
         }
     }
 
+    /**
+     * Payload buat mailbox. Pengajar menentukan password sendiri lewat form
+     * aplikasi, jadi Google tidak memaksa ganti password lagi saat login
+     * pertama (temuan pilot 1 Jan 2027: ganti password dobel).
+     */
+    public static function createPayload(string $emailAddress, string $givenName, string $familyName, string $initialPassword): array
+    {
+        return [
+            'primaryEmail' => $emailAddress,
+            'name' => [
+                'givenName' => $givenName !== '' ? $givenName : $emailAddress,
+                'familyName' => $familyName !== '' ? $familyName : '-',
+            ],
+            'password' => $initialPassword,
+            'changePasswordAtNextLogin' => false,
+        ];
+    }
+
+    /** Payload reset: password baru ditentukan pengajar sendiri, tanpa paksa ganti lagi. */
+    public static function resetPayload(string $newPassword): array
+    {
+        return [
+            'password' => $newPassword,
+            'changePasswordAtNextLogin' => false,
+        ];
+    }
+
+    /**
+     * Pesan penolakan kebijakan password Google yang bisa ditindaklanjuti.
+     * Google hanya memberi "Invalid Password" tanpa penyebab persis, jadi
+     * daftar di bawah adalah kemungkinan, bukan vonis.
+     */
+    public static function passwordPolicyMessage(string $googleMessage): string
+    {
+        return 'Password ditolak kebijakan Google (' . $googleMessage . '). '
+            . 'Google tidak menyebut penyebab persisnya. Kemungkinan penyebab: '
+            . 'password sama dengan password lama, terlalu umum atau lemah, '
+            . 'atau mengandung nama, username, atau alamat email Anda. '
+            . 'Coba password yang berbeda dari password lama, minimal 12 karakter, '
+            . 'campuran huruf besar, huruf kecil, angka, dan simbol, '
+            . 'tanpa nama atau username Anda.';
+    }
+
     private function mapError(int $status, array $data, string $action): ProviderException
     {
         $message = (string)($data['error']['message'] ?? '');
@@ -106,7 +138,7 @@ final class GoogleWorkspaceProvider implements MailProviderInterface
             return new ProviderException('already_exists', 'Alamat email sudah terdaftar di Google Workspace.');
         }
         if ($status === 400 && stripos($message, 'password') !== false) {
-            return new ProviderException('password_policy', 'Password ditolak kebijakan Google: ' . $safe);
+            return new ProviderException('password_policy', self::passwordPolicyMessage($safe));
         }
         if ($status === 404) {
             return new ProviderException('not_found', 'Mailbox tidak ditemukan di Google Workspace.');

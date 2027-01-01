@@ -190,7 +190,7 @@ $csrf = generate_csrf_token();
                             <label class="block text-sm font-semibold text-gray-700 mb-1" for="password">Password <?= $status === 'reset_approved_waiting_password' ? 'baru' : 'awal' ?> email</label>
                             <input id="password" name="password" type="password" required minlength="8" autocomplete="new-password"
                                    class="w-full rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600">
-                            <p class="mt-1 text-xs text-gray-500">Minimal 8 karakter. Password ini tidak disimpan oleh IQRA dan tidak terlihat admin. Anda akan diminta menggantinya saat login pertama ke webmail.</p>
+                            <p class="mt-1 text-xs text-gray-500">Minimal 8 karakter, disarankan 12 karakter campuran huruf besar, huruf kecil, angka, dan simbol, berbeda dari password lama dan tanpa nama/username Anda. Password ini tidak disimpan oleh IQRA dan tidak terlihat admin; password inilah yang dipakai login webmail.</p>
                         </div>
                         <div>
                             <label class="block text-sm font-semibold text-gray-700 mb-1" for="password_confirm">Ulangi password</label>

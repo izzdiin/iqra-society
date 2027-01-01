@@ -103,6 +103,21 @@ check('jwt claims sub admin', ($decode($parts[1])['sub'] ?? '') === 'admin@iqras
 $sig = base64_decode(strtr($parts[2], '-_', '+/'));
 check('jwt signature valid', openssl_verify($parts[0] . '.' . $parts[1], $sig, $details['key'], OPENSSL_ALGO_SHA256) === 1);
 
+// Payload Google: tanpa paksaan ganti password dobel (temuan pilot 1 Jan 2027)
+$createPayload = GoogleWorkspaceProvider::createPayload('ahmad.fauzi@iqrasociety.id', 'Ahmad', 'Fauzi', 'x');
+check('create changePasswordAtNextLogin false', $createPayload['changePasswordAtNextLogin'] === false);
+$resetPayload = GoogleWorkspaceProvider::resetPayload('x');
+check('reset changePasswordAtNextLogin false', $resetPayload['changePasswordAtNextLogin'] === false);
+// Pesan password_policy spesifik dan bisa ditindaklanjuti
+$policyMsg = GoogleWorkspaceProvider::passwordPolicyMessage('Invalid Password');
+check('pesan policy menyebut Invalid Password', str_contains($policyMsg, 'Invalid Password'));
+check('pesan policy jujur penyebab tidak disebut Google', str_contains($policyMsg, 'tidak menyebut penyebab persis'));
+check('pesan policy kemungkinan sama dengan lama', str_contains($policyMsg, 'sama dengan password lama'));
+check('pesan policy kemungkinan terlalu umum', str_contains($policyMsg, 'terlalu umum'));
+check('pesan policy kemungkinan mengandung nama/username', str_contains($policyMsg, 'mengandung nama, username'));
+check('pesan policy saran minimal 12 karakter', str_contains($policyMsg, 'minimal 12 karakter'));
+check('pesan policy saran campuran karakter', str_contains($policyMsg, 'huruf besar, huruf kecil, angka, dan simbol'));
+
 // ProviderFactory bawaan aman
 check('config bawaan fitur mati', TeacherEmailConfig::enabled() === false);
 check('config bawaan provider mock', TeacherEmailConfig::providerName() === 'mock');

@@ -39,7 +39,8 @@ tetap ditampilkan ke pengajar dan antrean tetap terlihat admin.
 4. (Opsional) Buat organizational unit `/Pengajar`, isi
    `GOOGLE_WORKSPACE_ORG_UNIT`.
 5. Jalankan migration di database target (verifikasi tipe `users.id` dulu).
-6. Uji satu mailbox percobaan: buat → login webmail → ganti password →
+6. Uji satu mailbox percobaan: buat → login webmail dengan password yang
+   ditentukan pengajar (tanpa paksaan ganti password lagi) →
    aktifkan verifikasi dua langkah → kirim/terima → reset via aplikasi →
    suspend (login ditolak) → aktifkan lagi → tutup manual.
 7. Baru set `TEACHER_EMAIL_PROVIDER='google'` dan
@@ -137,8 +138,8 @@ Butir bertanda NOT RUN memblokir aktivasi.
       `php -l`, simulasi browser UI pengajar/admin.
 - [ ] **Uji mailbox Google sungguhan pada akun pilot — NOT RUN, memblokir
       aktivasi.** Wajib dibuktikan berurutan pada satu akun pilot:
-      buat mailbox lewat aplikasi → login webmail → ganti password saat
-      login pertama → aktifkan verifikasi dua langkah → kirim email keluar
+      buat mailbox lewat aplikasi → login webmail dengan password pilihan
+      pengajar tanpa paksaan ganti password lagi → aktifkan verifikasi dua langkah → kirim email keluar
       → terima email dari luar → SPF/DKIM/DMARC PASS → reset password
       lewat aplikasi (pengajar meminta, admin menyetujui) → suspend dan
       login ditolak → reaktivasi dan login berhasil → tutup mailbox pilot
